@@ -9,6 +9,7 @@ local WireframeUtility = require(ReplicatedStorage:WaitForChild("WireframeUtilit
 local GridFootprint = require(ReplicatedStorage:WaitForChild("GridSystem"):WaitForChild("GridFootprint"))
 local GridSnapper = require(ReplicatedStorage:WaitForChild("GridSystem"):WaitForChild("GridSnapper"))
 local GridCore = require(ReplicatedStorage:WaitForChild("GridSystem"):WaitForChild("GridCore"))
+local BlockUtility = require(ReplicatedStorage:WaitForChild("BlockUtility"))
 local BuildState = require(script.Parent.BuildState)
 
 local BlockWireframes = {}
@@ -100,43 +101,17 @@ function BlockWireframes.addWireframe(object)
 		return
 	end
 
-	-- Calculate bounding box of occupied cells
-	local GRID_SIZE = GridCore.GRID_SIZE
-	local minX, maxX = math.huge, -math.huge
-	local minY, maxY = math.huge, -math.huge
-	local minZ, maxZ = math.huge, -math.huge
+	-- Use BlockUtility for bounding box calculation
+	local cellsCFrame, cellsSize = BlockUtility.calculateBoundsFromCells(
+		occupiedCells,
+		GridCore.GRID_SIZE,
+		gridOrigin
+	)
 
-	for _, cell in ipairs(occupiedCells) do
-		minX = math.min(minX, cell.x)
-		maxX = math.max(maxX, cell.x)
-		minY = math.min(minY, cell.y)
-		maxY = math.max(maxY, cell.y)
-		minZ = math.min(minZ, cell.z)
-		maxZ = math.max(maxZ, cell.z)
+	if not cellsCFrame then
+		warn("[BlockWireframes] Failed to calculate bounds for:", object.Name)
+		return
 	end
-
-	-- Convert cell bounds to world space
-	local gridOriginX, gridOriginY, gridOriginZ = GridCore.parseGridOrigin(gridOrigin)
-
-	-- Calculate the actual world position of the cell bounding box
-	local minWorldX = gridOriginX + minX * GRID_SIZE
-	local minWorldY = gridOriginY + minY * GRID_SIZE
-	local minWorldZ = gridOriginZ + minZ * GRID_SIZE
-
-	local maxWorldX = gridOriginX + (maxX + 1) * GRID_SIZE
-	local maxWorldY = gridOriginY + (maxY + 1) * GRID_SIZE
-	local maxWorldZ = gridOriginZ + (maxZ + 1) * GRID_SIZE
-
-	local centerX = (minWorldX + maxWorldX) / 2
-	local centerY = (minWorldY + maxWorldY) / 2
-	local centerZ = (minWorldZ + maxWorldZ) / 2
-
-	local sizeX = maxWorldX - minWorldX
-	local sizeY = maxWorldY - minWorldY
-	local sizeZ = maxWorldZ - minWorldZ
-
-	local cellsCFrame = CFrame.new(centerX, centerY, centerZ)
-	local cellsSize = Vector3.new(sizeX, sizeY, sizeZ)
 
 	-- Create simple wireframe outline for the occupied cells
 	local transparency = wireframesVisible and LINE_TRANSPARENCY or 1

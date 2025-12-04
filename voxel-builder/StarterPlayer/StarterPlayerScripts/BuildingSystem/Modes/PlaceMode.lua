@@ -6,10 +6,11 @@
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local BuildState = require(script.Parent.BuildState)
-local BuildRegion = require(script.Parent.BuildRegion)
+local BuildState = require(script.Parent.Parent.Core.BuildState)
+local BuildRegion = require(script.Parent.Parent.Plot.BuildRegion)
 local ObjectHighlight = require(ReplicatedStorage.ObjectHighlight)
 local WireframeUtility = require(ReplicatedStorage:WaitForChild("WireframeUtility"))
+local BlockUtility = require(ReplicatedStorage:WaitForChild("BlockUtility"))
 
 -- PermissionClient loaded lazily to avoid circular require
 local PermissionClient = nil
@@ -73,44 +74,17 @@ local function updateFootprintVisualization(occupiedCells, isValid)
 		return
 	end
 
-	-- Calculate bounding box of occupied cells
-	local GRID_SIZE = GridCore.GRID_SIZE
-	local minX, maxX = math.huge, -math.huge
-	local minY, maxY = math.huge, -math.huge
-	local minZ, maxZ = math.huge, -math.huge
-
-	for _, cell in ipairs(occupiedCells) do
-		minX = math.min(minX, cell.x)
-		maxX = math.max(maxX, cell.x)
-		minY = math.min(minY, cell.y)
-		maxY = math.max(maxY, cell.y)
-		minZ = math.min(minZ, cell.z)
-		maxZ = math.max(maxZ, cell.z)
-	end
-
-	-- Convert cell bounds to world space
+	-- Use BlockUtility for bounding box calculation
 	local gridOrigin = BuildState.getGridOrigin()
-	local gridOriginX, gridOriginY, gridOriginZ = GridCore.parseGridOrigin(gridOrigin)
+	local cellsCFrame, cellsSize = BlockUtility.calculateBoundsFromCells(
+		occupiedCells,
+		GridCore.GRID_SIZE,
+		gridOrigin
+	)
 
-	-- Calculate the actual world position of the cell bounding box
-	local minWorldX = gridOriginX + minX * GRID_SIZE
-	local minWorldY = gridOriginY + minY * GRID_SIZE
-	local minWorldZ = gridOriginZ + minZ * GRID_SIZE
-
-	local maxWorldX = gridOriginX + (maxX + 1) * GRID_SIZE
-	local maxWorldY = gridOriginY + (maxY + 1) * GRID_SIZE
-	local maxWorldZ = gridOriginZ + (maxZ + 1) * GRID_SIZE
-
-	local centerX = (minWorldX + maxWorldX) / 2
-	local centerY = (minWorldY + maxWorldY) / 2
-	local centerZ = (minWorldZ + maxWorldZ) / 2
-
-	local sizeX = maxWorldX - minWorldX
-	local sizeY = maxWorldY - minWorldY
-	local sizeZ = maxWorldZ - minWorldZ
-
-	local cellsCFrame = CFrame.new(centerX, centerY, centerZ)
-	local cellsSize = Vector3.new(sizeX, sizeY, sizeZ)
+	if not cellsCFrame then
+		return
+	end
 
 	-- Create simple wireframe outline for the occupied cells
 	local color = isValid and CELL_COLOR_VALID or CELL_COLOR_INVALID
@@ -184,7 +158,7 @@ function PlaceMode.start(objectTemplate, metadata)
 
 	-- Lazy load PermissionClient
 	if not PermissionClient then
-		PermissionClient = require(script.Parent.PermissionClient)
+		PermissionClient = require(script.Parent.Parent.Plot.PermissionClient)
 	end
 
 	-- Multiplayer-only: require a claimed plot OR build permission on another plot

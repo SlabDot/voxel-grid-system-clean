@@ -6,8 +6,9 @@
 	this manager instead of performing their own raycasts.
 
 	Features:
-	- Throttled raycasting (~60fps)
+	- Throttled raycasting (~30fps for hover detection)
 	- Cached results shared between modes
+	- Tracks hit instance changes to avoid redundant processing
 	- Configurable filter lists
 ]]
 
@@ -18,19 +19,24 @@ local RaycastManager = {}
 
 -- Configuration
 local CONFIG = {
-	RAYCAST_THROTTLE = 0.016, -- ~60fps (1/60)
+	RAYCAST_THROTTLE = 0.033, -- ~30fps (1/30) - sufficient for hover detection
 	RAYCAST_DISTANCE = 500,   -- Max raycast distance in studs
 }
 
 -- State
 local lastRaycastTime = 0
 local cachedResult = nil
+local cachedHitInstance = nil  -- Track which instance was hit (for change detection)
 local cachedMousePosition = nil
 local cachedRay = nil
+local cacheValid = false  -- Separate flag to handle nil results
 
 -- Filter configuration
 local filterList = {}
 local filterType = Enum.RaycastFilterType.Exclude
+
+-- Reusable RaycastParams (avoid allocation every frame)
+local raycastParams = RaycastParams.new()
 
 -- Player references
 local player = Players.LocalPlayer
@@ -44,6 +50,11 @@ local camera = workspace.CurrentCamera
 function RaycastManager.setFilter(instances, raycastFilterType)
 	filterList = instances or {}
 	filterType = raycastFilterType or Enum.RaycastFilterType.Exclude
+	-- Update reusable params
+	raycastParams.FilterDescendantsInstances = filterList
+	raycastParams.FilterType = filterType
+	-- Invalidate cache when filter changes
+	cacheValid = false
 end
 
 --[[
@@ -97,8 +108,8 @@ end
 function RaycastManager.getMouseTarget(forceRefresh)
 	local now = tick()
 
-	-- Return cached result if within throttle window
-	if not forceRefresh and cachedResult ~= nil and (now - lastRaycastTime) < CONFIG.RAYCAST_THROTTLE then
+	-- Return cached result if within throttle window (works for nil results too)
+	if not forceRefresh and cacheValid and (now - lastRaycastTime) < CONFIG.RAYCAST_THROTTLE then
 		return cachedResult
 	end
 
@@ -108,21 +119,39 @@ function RaycastManager.getMouseTarget(forceRefresh)
 	-- Create ray from camera
 	local ray = camera:ViewportPointToRay(mouseLocation.X, mouseLocation.Y)
 
-	-- Set up raycast params
-	local raycastParams = RaycastParams.new()
-	raycastParams.FilterDescendantsInstances = filterList
-	raycastParams.FilterType = filterType
-
-	-- Perform raycast
+	-- Perform raycast (reusing raycastParams)
 	local result = workspace:Raycast(ray.Origin, ray.Direction * CONFIG.RAYCAST_DISTANCE, raycastParams)
+
+	-- Track if hit instance changed
+	local newHitInstance = result and result.Instance or nil
 
 	-- Cache results
 	cachedResult = result
+	cachedHitInstance = newHitInstance
 	cachedMousePosition = mouseLocation
 	cachedRay = ray
 	lastRaycastTime = now
+	cacheValid = true
 
 	return result
+end
+
+--[[
+	Checks if the hit instance changed since last check
+	Useful for modes to skip expensive processing when hovering same object
+	@return boolean - true if hit instance is different from last call
+]]
+function RaycastManager.didHitInstanceChange()
+	local currentHit = cachedResult and cachedResult.Instance or nil
+	return currentHit ~= cachedHitInstance
+end
+
+--[[
+	Gets the currently cached hit instance (or nil)
+	@return Instance or nil
+]]
+function RaycastManager.getCachedHitInstance()
+	return cachedHitInstance
 end
 
 --[[
@@ -166,7 +195,9 @@ end
 ]]
 function RaycastManager.invalidateCache()
 	cachedResult = nil
+	cachedHitInstance = nil
 	lastRaycastTime = 0
+	cacheValid = false
 end
 
 --[[

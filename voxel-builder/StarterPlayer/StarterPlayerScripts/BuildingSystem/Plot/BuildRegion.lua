@@ -3,7 +3,7 @@
 	Handles build region boundaries and validation
 ]]
 
-local BuildState = require(script.Parent.BuildState)
+local BuildState = require(script.Parent.Parent.Core.BuildState)
 
 local BuildRegion = {}
 

@@ -5,9 +5,10 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local BuildState = require(script.Parent.BuildState)
+local BuildState = require(script.Parent.Parent.Core.BuildState)
 local BuildRegion = require(script.Parent.BuildRegion)
-local BlockWireframes = require(script.Parent.BlockWireframes)
+local BlockWireframes = require(script.Parent.Parent.Core.BlockWireframes)
+local BlockUtility = require(ReplicatedStorage:WaitForChild("BlockUtility"))
 
 -- PermissionClient reference (set by init.lua to avoid circular require)
 local PermissionClient = nil
@@ -40,8 +41,7 @@ end
 
 -- Helper to hide ALL plot grids
 local function hideAllPlotGrids()
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	local plotsFolder = BlockUtility.getPlotsFolder()
 
 	if plotsFolder then
 		for _, plotPart in ipairs(plotsFolder:GetChildren()) do
@@ -60,8 +60,7 @@ local folderConnection = nil
 
 -- Watch for new plots being added and hide their grids
 local function setupPlotGridWatcher()
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	local plotsFolder = BlockUtility.getPlotsFolder()
 
 	if not plotsFolder then return end
 
@@ -106,22 +105,6 @@ end
 setupPlotGridWatcher()
 task.delay(1, hideAllPlotGrids)
 task.delay(3, hideAllPlotGrids)
-
--- Helper to find template in Blocks folder
-local function findTemplate(templateName)
-	local blocksFolder = ReplicatedStorage:FindFirstChild("Blocks")
-	if blocksFolder then
-		for _, categoryFolder in ipairs(blocksFolder:GetChildren()) do
-			if categoryFolder:IsA("Folder") then
-				local template = categoryFolder:FindFirstChild(templateName)
-				if template then
-					return template
-				end
-			end
-		end
-	end
-	return nil
-end
 
 -- Cache remote events
 local ClaimPlotEvent
@@ -213,10 +196,8 @@ function PlotClient.leavePlot(skipServerEvent)
 		end
 
 		-- Hide the plot's grid before leaving
-		local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-			or workspace:FindFirstChild("PlayersPlots")
-		if plotsFolder then
-			local plotPart = plotsFolder:FindFirstChild(BuildState.currentPlotId)
+		local plotPart = BlockUtility.getPlotById(BuildState.currentPlotId)
+		if plotPart then
 			PlotClient.setPlotGridVisible(plotPart, false)
 		end
 
@@ -301,10 +282,8 @@ function PlotClient.onObjectPlaced(data)
 
 	-- Find the server-created object (it replicates automatically)
 	-- Look in the plot's PlacedObjects folder
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
-	local plotPart = plotsFolder and plotsFolder:FindFirstChild(plotId)
-	local placedFolder = plotPart and plotPart:FindFirstChild("PlacedObjects")
+	local plotPart = BlockUtility.getPlotById(plotId)
+	local placedFolder = BlockUtility.getPlacedObjectsFolder(plotPart)
 	local serverObject = nil
 
 	if placedFolder then
@@ -327,7 +306,7 @@ function PlotClient.onObjectPlaced(data)
 		warn("[PlotClient] Server object NOT found in folder! Creating fallback for:", templateName)
 		warn("[PlotClient] Looked in:", placedFolder and placedFolder:GetFullName() or "nil")
 
-		local template = findTemplate(templateName)
+		local template = BlockUtility.findTemplate(templateName)
 
 		if not template then
 			warn("[PlotClient] Template not found:", templateName)
@@ -462,11 +441,9 @@ function PlotClient.onObjectRemoved(data)
 	else
 		-- Object not in tracking - might have been cleared already or never tracked
 		-- Try to find and destroy it directly from workspace
-		local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-			or workspace:FindFirstChild("PlayersPlots")
-		if plotsFolder and plotId then
-			local plotPart = plotsFolder:FindFirstChild(plotId)
-			local placedFolder = plotPart and plotPart:FindFirstChild("PlacedObjects")
+		if plotId then
+			local plotPart = BlockUtility.getPlotById(plotId)
+			local placedFolder = BlockUtility.getPlacedObjectsFolder(plotPart)
 			if placedFolder then
 				for _, obj in ipairs(placedFolder:GetChildren()) do
 					if obj:GetAttribute("ObjectId") == objectId then
@@ -581,25 +558,20 @@ function PlotClient.onInitializePlotData(data)
 	end
 
 	-- Find and set build region
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
-	local plotPart = nil
+	local plotPart = BlockUtility.getPlotById(data.plotId)
 	local boundsPart = nil
 
-	if plotsFolder then
-		plotPart = plotsFolder:FindFirstChild(data.plotId)
-		if plotPart then
-			boundsPart = plotPart
-			if plotPart:IsA("Model") then
-				boundsPart = plotPart:FindFirstChild("Limit")
-					or plotPart:FindFirstChildWhichIsA("BasePart")
-			end
+	if plotPart then
+		boundsPart = plotPart
+		if plotPart:IsA("Model") then
+			boundsPart = plotPart:FindFirstChild("Limit")
+				or plotPart:FindFirstChildWhichIsA("BasePart")
+		end
 
-			if data.gridOriginY ~= nil then
-				BuildState.buildRegion = boundsPart
-			else
-				BuildRegion.set(plotPart)
-			end
+		if data.gridOriginY ~= nil then
+			BuildState.buildRegion = boundsPart
+		else
+			BuildRegion.set(plotPart)
 		end
 	end
 

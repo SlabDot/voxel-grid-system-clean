@@ -15,6 +15,9 @@ local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
 
+-- Shared utilities
+local BlockUtility = require(ReplicatedStorage:WaitForChild("BlockUtility"))
+
 -- References to sibling modules (will be set during initialize)
 local PlotClient = nil
 local BlockWireframes = nil
@@ -50,15 +53,14 @@ local plotOwnershipCache = {}
 -- ============================================================================
 local function getAllPlacedObjectsFolders()
 	local folders = {}
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	local plotsFolder = BlockUtility.getPlotsFolder()
 
 	if not plotsFolder then
 		return folders
 	end
 
 	for _, plot in ipairs(plotsFolder:GetChildren()) do
-		local placedFolder = plot:FindFirstChild("PlacedObjects")
+		local placedFolder = BlockUtility.getPlacedObjectsFolder(plot)
 		if placedFolder then
 			table.insert(folders, {
 				folder = placedFolder,
@@ -74,26 +76,24 @@ end
 -- HELPER: Find PlacedObjects folder for a specific player's plot
 -- ============================================================================
 local function getPlayerPlacedObjectsFolder(targetUserId)
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	-- First try BlockUtility's method (uses OwnerId attribute)
+	local plot = BlockUtility.getPlotByOwnerId(targetUserId)
 
-	if not plotsFolder then
-		return nil
+	-- Fallback to our local cache if attribute not found
+	if not plot then
+		local plotsFolder = BlockUtility.getPlotsFolder()
+		if plotsFolder then
+			for _, p in ipairs(plotsFolder:GetChildren()) do
+				if plotOwnershipCache[p.Name] == targetUserId then
+					plot = p
+					break
+				end
+			end
+		end
 	end
 
-	-- Find the plot owned by this player
-	for _, plot in ipairs(plotsFolder:GetChildren()) do
-		-- Check OwnerId attribute first (set by server)
-		local ownerId = plot:GetAttribute("OwnerId")
-
-		-- Fallback to our local cache if attribute not set
-		if not ownerId then
-			ownerId = plotOwnershipCache[plot.Name]
-		end
-
-		if ownerId == targetUserId then
-			return plot:FindFirstChild("PlacedObjects"), plot
-		end
+	if plot then
+		return BlockUtility.getPlacedObjectsFolder(plot), plot
 	end
 
 	return nil, nil
@@ -119,7 +119,7 @@ end
 function PermissionClient.initialize()
 	-- Load sibling modules (deferred to avoid circular require)
 	PlotClient = require(script.Parent.PlotClient)
-	BlockWireframes = require(script.Parent.BlockWireframes)
+	BlockWireframes = require(script.Parent.Parent.Core.BlockWireframes)
 
 	-- Register permission checker with BuildRegion (to avoid circular dependency)
 	local BuildRegion = require(script.Parent.BuildRegion)
@@ -183,8 +183,7 @@ function PermissionClient.initialize()
 	PermissionClient.setupPlotListeners()
 
 	-- Also watch for new plots being added (in case plots are created dynamically)
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	local plotsFolder = BlockUtility.getPlotsFolder()
 
 	if plotsFolder then
 		plotsFolder.ChildAdded:Connect(function(plot)
@@ -269,8 +268,7 @@ function PermissionClient.setupPlotListeners()
 	end
 
 	-- Also listen for PlacedObjects folders being created in existing plots
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	local plotsFolder = BlockUtility.getPlotsFolder()
 
 	if plotsFolder then
 		for _, plot in ipairs(plotsFolder:GetChildren()) do
@@ -363,15 +361,8 @@ end
 	Check if an object should be hidden and hide it if needed
 ]]
 function PermissionClient.checkAndHideObject(part)
-	-- Get the model/parent that has OwnerId
-	local object = part
-	while object and object.Parent ~= workspace do
-		if object:GetAttribute("OwnerId") then
-			break
-		end
-		object = object.Parent
-	end
-
+	-- Use BlockUtility to find object with OwnerId
+	local object = BlockUtility.findOwnerInHierarchy(part)
 	if not object then return end
 
 	local ownerId = object:GetAttribute("OwnerId")
@@ -392,8 +383,7 @@ function PermissionClient.hideObjectsFromPlayer(targetUserId)
 	print("[PermissionClient] hideObjectsFromPlayer called for userId:", targetUserId)
 
 	-- Debug: print all plots and their owners
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	local plotsFolder = BlockUtility.getPlotsFolder()
 	if plotsFolder then
 		print("[PermissionClient] Checking plots for owner", targetUserId)
 		for _, plot in ipairs(plotsFolder:GetChildren()) do
@@ -565,17 +555,19 @@ end
 	Helper to get plot part by owner ID
 ]]
 local function getPlotPartByOwnerId(ownerUserId)
-	local plotsFolder = workspace:FindFirstChild("PlayerPlots")
-		or workspace:FindFirstChild("PlayersPlots")
+	-- First try BlockUtility (uses OwnerId attribute)
+	local plot = BlockUtility.getPlotByOwnerId(ownerUserId)
+	if plot then
+		return plot
+	end
+
+	-- Fallback to our local cache
+	local plotsFolder = BlockUtility.getPlotsFolder()
 	if not plotsFolder then return nil end
 
-	for _, plot in ipairs(plotsFolder:GetChildren()) do
-		local ownerId = plot:GetAttribute("OwnerId")
-		if not ownerId then
-			ownerId = plotOwnershipCache[plot.Name]
-		end
-		if ownerId == ownerUserId then
-			return plot
+	for _, p in ipairs(plotsFolder:GetChildren()) do
+		if plotOwnershipCache[p.Name] == ownerUserId then
+			return p
 		end
 	end
 	return nil
