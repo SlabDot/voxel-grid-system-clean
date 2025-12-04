@@ -1,0 +1,15 @@
+{
+  "name": "RobloxPlugins",
+  "tree": {
+    "$className": "DataModel",
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "UIGeneratorPlugin": {
+        "$path": "ui-generator-plugin.lua"
+      },
+      "UIToCodePlugin": {
+        "$path": "ui-to-code-plugin.lua"
+      }
+    }
+  }
+}

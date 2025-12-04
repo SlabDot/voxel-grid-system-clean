@@ -1,0 +1,4 @@
+# Argon will ignore these folders/files
+ui-exports/
+*.md
+watch-and-sync.js
