@@ -3,6 +3,8 @@
 
 	Creates consistent outline highlights around objects.
 	Only one highlight can be active at a time.
+
+	Performance: Uses throttling to avoid expensive Adornee changes every frame
 ]]
 
 local ObjectHighlight = {}
@@ -10,6 +12,11 @@ local ObjectHighlight = {}
 -- The single active highlight instance
 local activeHighlight = nil
 local currentAdornee = nil
+
+-- Throttling for Adornee changes (expensive operation ~4ms)
+local HIGHLIGHT_THROTTLE = 0.05  -- 50ms between highlight changes
+local lastHighlightTime = 0
+local pendingTarget = nil  -- Target waiting to be highlighted
 
 -- Preset colors for different modes
 ObjectHighlight.Colors = {
@@ -49,21 +56,28 @@ function ObjectHighlight.show(target, outlineColor, fillColor, fillTransparency)
 	fillColor = fillColor or outlineColor
 	fillTransparency = fillTransparency or 0.5
 
-	-- If same target, just update colors
+	-- If same target, skip (colors are always the same in each mode)
 	if activeHighlight and currentAdornee == target then
-		activeHighlight.OutlineColor = outlineColor
-		activeHighlight.FillColor = fillColor
-		activeHighlight.FillTransparency = fillTransparency
 		return
 	end
 
-	-- Destroy old highlight if different target
+	-- Throttle Adornee changes (expensive ~4ms operation)
+	local now = tick()
+	if (now - lastHighlightTime) < HIGHLIGHT_THROTTLE then
+		pendingTarget = target
+		return  -- Skip this update, will catch up on next frame
+	end
+	lastHighlightTime = now
+	pendingTarget = nil
+
+	-- Reuse existing highlight if available, just change Adornee
 	if activeHighlight then
-		activeHighlight:Destroy()
-		activeHighlight = nil
+		activeHighlight.Adornee = target
+		currentAdornee = target
+		return
 	end
 
-	-- Create new highlight
+	-- Create new highlight only if none exists
 	local highlight = Instance.new("Highlight")
 	highlight.Name = "ObjectHighlight"
 	highlight.Adornee = target
@@ -125,13 +139,25 @@ function ObjectHighlight.showCopy(target)
 end
 
 --[[
-	Hides and destroys the active highlight
+	Hides the active highlight (keeps instance for reuse)
 ]]
 function ObjectHighlight.hide()
+	if activeHighlight then
+		activeHighlight.Adornee = nil
+		currentAdornee = nil
+		pendingTarget = nil
+	end
+end
+
+--[[
+	Destroys the highlight instance completely (call on mode exit)
+]]
+function ObjectHighlight.destroy()
 	if activeHighlight then
 		activeHighlight:Destroy()
 		activeHighlight = nil
 		currentAdornee = nil
+		pendingTarget = nil
 	end
 end
 

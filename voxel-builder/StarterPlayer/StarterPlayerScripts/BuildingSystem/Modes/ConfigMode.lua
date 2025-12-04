@@ -66,8 +66,9 @@ function ConfigMode.start()
 
 	isConfiguring = true
 
-	-- Set up RaycastManager filter
+	-- Set up RaycastManager filter and enable placed blocks only mode
 	RaycastManager.setFilter(RaycastManager.getDefaultFilter())
+	RaycastManager.setPlacedBlocksOnly(true)  -- Only raycast against placed blocks for performance
 
 	-- Clear any existing connection
 	if renderConnection then
@@ -87,11 +88,14 @@ function ConfigMode.cancel()
 		renderConnection = nil
 	end
 
-	-- Hide shared highlight
-	ObjectHighlight.hide()
+	-- Destroy shared highlight (clean up on mode exit)
+	ObjectHighlight.destroy()
 
 	-- Clear BlockFinder cache
 	BlockFinder.clearCache()
+
+	-- Disable placed blocks only mode
+	RaycastManager.setPlacedBlocksOnly(false)
 
 	hoveredObject = nil
 	isConfiguring = false

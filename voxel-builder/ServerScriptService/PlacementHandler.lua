@@ -14,6 +14,11 @@
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
 	local ServerStorage = game:GetService("ServerStorage")
 	local HttpService = game:GetService("HttpService")
+	local PhysicsService = game:GetService("PhysicsService")
+
+	-- Create collision group for placed blocks (enables efficient raycasting)
+	local PLACED_BLOCKS_GROUP = "PlacedBlocks"
+	PhysicsService:RegisterCollisionGroup(PLACED_BLOCKS_GROUP)
 
 	-- Wait for modules and remotes
 	local PlotManager = require(ServerStorage:WaitForChild("PlotSystem"):WaitForChild("PlotManager"))
@@ -484,6 +489,16 @@
 			newObject:SetPrimaryPartCFrame(finalCFrame)
 		elseif newObject:IsA("BasePart") then
 			newObject.CFrame = finalCFrame
+		end
+
+		-- Set collision group for efficient raycasting (placed blocks only mode)
+		if newObject:IsA("BasePart") then
+			newObject.CollisionGroup = PLACED_BLOCKS_GROUP
+		end
+		for _, part in ipairs(newObject:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CollisionGroup = PLACED_BLOCKS_GROUP
+			end
 		end
 
 		-- Parent to plot's PlacedObjects folder

@@ -19,12 +19,16 @@ local GridSnapper = BuildState.GridSnapper
 
 local RemoveMode = {}
 
--- Footprint visualization (red for removal)
+-- Footprint visualization (red for removal) - POOLED for performance
 local footprintFolder = nil
 local footprintVisible = false  -- Grid wireframe hidden by default, toggle with P
 local CELL_LINE_THICKNESS = 0.08
 local CELL_COLOR = Color3.fromRGB(255, 100, 100) -- Red for removal
 local CELL_TRANSPARENCY = 0.3
+
+-- Pool of reusable cell wireframes
+local cellPool = {}  -- Array of cell folders
+local activeCellCount = 0  -- How many cells are currently in use
 
 -- Cached footprint data to avoid recalculating every frame
 local cachedFootprintObject = nil
@@ -47,7 +51,7 @@ local EDGE_DEFINITIONS = {
 }
 
 --[[
-	Creates a wireframe box for a single cell
+	Creates a wireframe box for a single cell (used to populate pool)
 ]]
 local function createCellWireframe(cellIndex)
 	local GRID_SIZE = GridCore.GRID_SIZE
@@ -67,7 +71,7 @@ local function createCellWireframe(cellIndex)
 		line.CastShadow = false
 		line.Material = Enum.Material.Neon
 		line.Color = CELL_COLOR
-		line.Transparency = CELL_TRANSPARENCY
+		line.Transparency = 1  -- Start hidden
 
 		if math.abs(finish.X - start.X) > 0.1 then
 			line.Size = Vector3.new(length, CELL_LINE_THICKNESS, CELL_LINE_THICKNESS)
@@ -85,44 +89,85 @@ local function createCellWireframe(cellIndex)
 end
 
 --[[
-	Destroys footprint visualization
+	Gets or creates a cell wireframe from the pool
+]]
+local function getCellFromPool(index)
+	if cellPool[index] then
+		return cellPool[index]
+	end
+
+	-- Create new cell and add to pool
+	local cell = createCellWireframe(index)
+	cell.Parent = footprintFolder
+	cellPool[index] = cell
+	return cell
+end
+
+--[[
+	Hides all cells in pool (doesn't destroy)
+]]
+local function hideAllCells()
+	for i = 1, #cellPool do
+		local cellFolder = cellPool[i]
+		if cellFolder then
+			for _, edge in ipairs(cellFolder:GetChildren()) do
+				if edge:IsA("BasePart") then
+					edge.Transparency = 1
+				end
+			end
+		end
+	end
+	activeCellCount = 0
+end
+
+--[[
+	Destroys footprint visualization (only called on mode cancel)
 ]]
 local function destroyFootprintVisualization()
 	if footprintFolder then
 		footprintFolder:Destroy()
 		footprintFolder = nil
 	end
-	-- Clear cached footprint data
+	cellPool = {}
+	activeCellCount = 0
 	cachedFootprintObject = nil
 	cachedFootprintData = nil
 end
 
 --[[
-	Creates footprint visualization for an object
+	Prepares footprint visualization for an object (reuses pool)
 ]]
 local function createFootprintVisualization(object)
-	destroyFootprintVisualization()
+	-- Create folder if needed
+	if not footprintFolder then
+		footprintFolder = Instance.new("Folder")
+		footprintFolder.Name = "RemoveFootprint"
+		footprintFolder.Parent = workspace
+	end
+
+	-- Hide all existing cells first
+	hideAllCells()
 
 	local footprint = GridFootprint.loadFromObject(object)
 	if not footprint then return end
 
-	footprintFolder = Instance.new("Folder")
-	footprintFolder.Name = "RemoveFootprint"
-	footprintFolder.Parent = workspace
-
-	for i, cell in ipairs(footprint.Cells) do
-		local cellWireframe = createCellWireframe(i)
-		cellWireframe.Parent = footprintFolder
+	-- Ensure we have enough cells in the pool
+	local neededCells = #footprint.Cells
+	for i = 1, neededCells do
+		getCellFromPool(i)
 	end
+
+	activeCellCount = neededCells
+	-- Note: actual positioning happens in updateFootprintVisualization
 end
 
 
 --[[
 	Updates footprint visualization position for hovered object
-	Uses cached footprint data to avoid recalculating every frame
+	Uses pooled cells and cached footprint data for performance
 ]]
 local function updateFootprintVisualization(object)
-	if not footprintFolder or not object then
+	if not footprintFolder or not object or activeCellCount == 0 then
 		return
 	end
 
@@ -161,46 +206,44 @@ local function updateFootprintVisualization(object)
 		gridOrigin
 	)
 
-	-- Update each cell wireframe
-	local cellIndex = 1
-	for _, cellFolder in ipairs(footprintFolder:GetChildren()) do
-		if cellFolder:IsA("Folder") and occupiedCells[cellIndex] then
-			local cell = occupiedCells[cellIndex]
-			-- Use BlockUtility for cell to world conversion
-			local cellOrigin = BlockUtility.cellToWorld(cell.x, cell.y, cell.z, GRID_SIZE, gridOrigin)
+	-- Determine transparency based on visibility setting
+	local transparency = footprintVisible and CELL_TRANSPARENCY or 1
 
-			for _, edge in ipairs(cellFolder:GetChildren()) do
-				if edge:IsA("BasePart") then
-					edge.Transparency = footprintVisible and CELL_TRANSPARENCY or 1
+	-- Update each pooled cell wireframe directly (faster than GetChildren)
+	for cellIndex = 1, activeCellCount do
+		local cellFolder = cellPool[cellIndex]
+		local cellData = occupiedCells[cellIndex]
 
-					local edgeName = edge.Name
-					local edgeIndex = tonumber(edgeName:match("Edge_(%d+)"))
+		if cellFolder and cellData then
+			local cellOrigin = BlockUtility.cellToWorld(cellData.x, cellData.y, cellData.z, GRID_SIZE, gridOrigin)
 
-					if edgeIndex then
-						local edgeData = EDGE_DEFINITIONS[edgeIndex]
-						if edgeData then
-							local start = edgeData[1] * GRID_SIZE
-							local finish = edgeData[2] * GRID_SIZE
-							local mid = (start + finish) / 2
-							edge.Position = cellOrigin + mid
-						end
-					end
+			-- Update all 12 edges directly by index
+			for edgeIndex = 1, 12 do
+				local edge = cellFolder:FindFirstChild("Edge_" .. edgeIndex)
+				if edge then
+					edge.Transparency = transparency
+					local edgeData = EDGE_DEFINITIONS[edgeIndex]
+					local start = edgeData[1] * GRID_SIZE
+					local finish = edgeData[2] * GRID_SIZE
+					local mid = (start + finish) / 2
+					edge.Position = cellOrigin + mid
 				end
 			end
-			cellIndex = cellIndex + 1
 		end
 	end
 end
 
 --[[
-	Sets footprint visibility
+	Sets footprint visibility (uses pool directly)
 ]]
 local function setFootprintVisible(visible)
-	if footprintFolder then
-		for _, cellFolder in ipairs(footprintFolder:GetChildren()) do
+	local transparency = visible and CELL_TRANSPARENCY or 1
+	for i = 1, activeCellCount do
+		local cellFolder = cellPool[i]
+		if cellFolder then
 			for _, edge in ipairs(cellFolder:GetChildren()) do
 				if edge:IsA("BasePart") then
-					edge.Transparency = visible and CELL_TRANSPARENCY or 1
+					edge.Transparency = transparency
 				end
 			end
 		end
@@ -229,8 +272,9 @@ function RemoveMode.start()
 
 	BuildState.isRemoving = true
 
-	-- Set up RaycastManager filter
+	-- Set up RaycastManager filter and enable placed blocks only mode
 	RaycastManager.setFilter(RaycastManager.getDefaultFilter())
+	RaycastManager.setPlacedBlocksOnly(true)  -- Only raycast against placed blocks for performance
 
 	BuildState.clearRenderConnection()
 	BuildState.renderConnection = RunService.RenderStepped:Connect(function()
@@ -246,13 +290,16 @@ end
 function RemoveMode.cancel()
 	BuildState.clearRenderConnection()
 
-	-- Hide shared highlight
-	ObjectHighlight.hide()
+	-- Destroy shared highlight (clean up on mode exit)
+	ObjectHighlight.destroy()
 
 	destroyFootprintVisualization()
 
 	-- Clear BlockFinder cache
 	BlockFinder.clearCache()
+
+	-- Disable placed blocks only mode
+	RaycastManager.setPlacedBlocksOnly(false)
 
 	BuildState.isRemoving = false
 	BuildState.hoveredObject = nil
@@ -286,43 +333,65 @@ end
 	Uses BlockFinder for cached block detection
 ]]
 function RemoveMode.updatePreview()
-	DebugProfiler.start("RemoveMode.updatePreview")
+	DebugProfiler.start("RM.Total")
 
 	if not BuildState.isRemoving then
-		DebugProfiler.stop("RemoveMode.updatePreview")
+		DebugProfiler.stop("RM.Total")
 		return
 	end
 
 	-- Use RaycastManager for throttled raycasting
-	DebugProfiler.start("Raycast")
+	DebugProfiler.start("RM.Raycast")
 	local result = RaycastManager.getMouseTarget()
-	DebugProfiler.stop("Raycast")
+	DebugProfiler.stop("RM.Raycast")
 
+	DebugProfiler.start("RM.GetHit")
 	local hitInstance = result and result.Instance or nil
+	DebugProfiler.stop("RM.GetHit")
 
 	-- Use BlockFinder for cached block detection (with permission check)
-	DebugProfiler.start("BlockFinder")
+	DebugProfiler.start("RM.BlockFind")
 	local targetObject = BlockFinder.findBlockCached(hitInstance, true)
-	DebugProfiler.stop("BlockFinder")
+	DebugProfiler.stop("RM.BlockFind")
 
-	if targetObject ~= BuildState.hoveredObject then
+	DebugProfiler.start("RM.Compare")
+	local objectChanged = targetObject ~= BuildState.hoveredObject
+	DebugProfiler.stop("RM.Compare")
+
+	if objectChanged then
 		BuildState.hoveredObject = targetObject
 
 		if targetObject then
 			-- Use shared highlight system
+			DebugProfiler.start("RM.Highlight")
 			ObjectHighlight.showRemove(targetObject)
+			DebugProfiler.stop("RM.Highlight")
 
 			-- Create footprint visualization for this object
+			DebugProfiler.start("RM.FootCreate")
 			createFootprintVisualization(targetObject)
+			DebugProfiler.stop("RM.FootCreate")
+
+			DebugProfiler.start("RM.FootUpdate")
 			updateFootprintVisualization(targetObject)
+			DebugProfiler.stop("RM.FootUpdate")
 		else
-			-- No target, hide highlight and destroy footprint
+			-- No target, hide highlight and hide footprint (don't destroy - keep pool)
+			DebugProfiler.start("RM.HideHL")
 			ObjectHighlight.hide()
-			destroyFootprintVisualization()
+			DebugProfiler.stop("RM.HideHL")
+
+			DebugProfiler.start("RM.HideFoot")
+			hideAllCells()
+			DebugProfiler.stop("RM.HideFoot")
 		end
+	else
+		-- Same object - track this case too
+		DebugProfiler.start("RM.NoChange")
+		DebugProfiler.stop("RM.NoChange")
 	end
 
-	DebugProfiler.stop("RemoveMode.updatePreview")
+	DebugProfiler.stop("RM.Total")
 end
 
 --[[

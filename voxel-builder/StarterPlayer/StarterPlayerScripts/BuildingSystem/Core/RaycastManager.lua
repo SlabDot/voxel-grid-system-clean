@@ -10,6 +10,7 @@
 	- Cached results shared between modes
 	- Tracks hit instance changes to avoid redundant processing
 	- Configurable filter lists
+	- "Placed blocks only" mode for efficient block detection
 ]]
 
 local Players = game:GetService("Players")
@@ -35,8 +36,14 @@ local cacheValid = false  -- Separate flag to handle nil results
 local filterList = {}
 local filterType = Enum.RaycastFilterType.Exclude
 
+-- "Placed blocks only" mode - uses collision group for efficient block detection
+local PLACED_BLOCKS_GROUP = "PlacedBlocks"
+local placedBlocksOnlyMode = false
+
 -- Reusable RaycastParams (avoid allocation every frame)
 local raycastParams = RaycastParams.new()
+local placedBlocksParams = RaycastParams.new()  -- Params for placed blocks mode
+placedBlocksParams.CollisionGroup = PLACED_BLOCKS_GROUP
 
 -- Player references
 local player = Players.LocalPlayer
@@ -119,8 +126,17 @@ function RaycastManager.getMouseTarget(forceRefresh)
 	-- Create ray from camera
 	local ray = camera:ViewportPointToRay(mouseLocation.X, mouseLocation.Y)
 
-	-- Perform raycast (reusing raycastParams)
-	local result = workspace:Raycast(ray.Origin, ray.Direction * CONFIG.RAYCAST_DISTANCE, raycastParams)
+	-- Choose params based on mode
+	local paramsToUse = raycastParams
+	if placedBlocksOnlyMode then
+		-- Use collision group filtering for efficient placed block detection
+		placedBlocksParams.FilterDescendantsInstances = filterList  -- Still exclude player, previews
+		placedBlocksParams.FilterType = Enum.RaycastFilterType.Exclude
+		paramsToUse = placedBlocksParams
+	end
+
+	-- Perform raycast
+	local result = workspace:Raycast(ray.Origin, ray.Direction * CONFIG.RAYCAST_DISTANCE, paramsToUse)
 
 	-- Track if hit instance changed
 	local newHitInstance = result and result.Instance or nil
@@ -214,6 +230,25 @@ end
 ]]
 function RaycastManager.setDistance(distance)
 	CONFIG.RAYCAST_DISTANCE = distance
+end
+
+--[[
+	Enables/disables placed blocks only mode
+	When enabled, raycasts only hit objects in the "PlacedBlocks" collision group
+	This dramatically improves performance for RemoveMode/ConfigMode/CopyMode
+	@param enabled - true to enable, false to disable
+]]
+function RaycastManager.setPlacedBlocksOnly(enabled)
+	placedBlocksOnlyMode = enabled
+	cacheValid = false  -- Invalidate cache when mode changes
+end
+
+--[[
+	Returns whether placed blocks only mode is enabled
+	@return boolean
+]]
+function RaycastManager.isPlacedBlocksOnly()
+	return placedBlocksOnlyMode
 end
 
 return RaycastManager

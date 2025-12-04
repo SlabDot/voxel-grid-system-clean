@@ -17,7 +17,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local BuildState = require(script.Parent.BuildState)
-local BlockUtility = require(ReplicatedStorage:WaitForChild("BlockUtility"))
+local BlockUtility = require(ReplicatedStorage.BlockUtility)
 
 local BlockFinder = {}
 
