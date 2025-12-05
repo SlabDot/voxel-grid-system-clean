@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local BuildState = require(script.Parent.Parent.Core.BuildState)
 local BuildRegion = require(script.Parent.Parent.Plot.BuildRegion)
+local DebugProfiler = require(script.Parent.Parent.Core.DebugProfiler)
 local ObjectHighlight = require(ReplicatedStorage.ObjectHighlight)
 local WireframeUtility = require(ReplicatedStorage:WaitForChild("WireframeUtility"))
 local BlockUtility = require(ReplicatedStorage:WaitForChild("BlockUtility"))
@@ -21,60 +22,50 @@ local GridCore = BuildState.GridCore
 
 local PlaceMode = {}
 
--- Track which plot we're currently targeting for placement
-local currentTargetPlotType = nil  -- "own", "permitted", or nil
-local currentTargetOwnerUserId = nil  -- For permitted plots
-local currentTargetGridOrigin = nil  -- Grid origin for current target plot
+-- Settings
+local WIREFRAME_ENABLED = false  -- Set to true to show wireframe (P key toggle)
+local DEBUG_PLACEMENT = false    -- Set to true for verbose placement logs
 
--- Footprint visualization
-local footprintFolder = nil
-local footprintVisible = false  -- Wireframe hidden by default, toggle with P
-local CELL_LINE_THICKNESS = 0.08
-local CELL_COLOR_VALID = Color3.fromRGB(255, 255, 255)  -- White for valid placement
-local CELL_COLOR_INVALID = Color3.fromRGB(255, 100, 100)  -- Red for invalid
-local CELL_TRANSPARENCY = 0.3
+-- Track which plot we're currently targeting for placement
+local currentTargetPlotType = nil
+local currentTargetOwnerUserId = nil
+local currentTargetGridOrigin = nil
+
+-- Wireframe visualization (only created if enabled)
+local wireframeFolder = nil
+local footprintVisible = false
 
 -- Cached RaycastParams to avoid allocation every frame
 local cachedRaycastParams = RaycastParams.new()
 cachedRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
 
 --[[
-	Creates footprint visualization for the current object
-	Shows the grid cells the object will occupy
+	Creates wireframe folder if enabled
 ]]
-local function createFootprintVisualization(footprint)
-	if footprintFolder then
-		footprintFolder:Destroy()
-	end
+local function ensureWireframeFolder()
+	if not WIREFRAME_ENABLED then return nil end
 
-	footprintFolder = Instance.new("Folder")
-	footprintFolder.Name = "FootprintVisualization"
-	footprintFolder.Parent = workspace
+	if not wireframeFolder then
+		wireframeFolder = Instance.new("Folder")
+		wireframeFolder.Name = "FootprintVisualization"
+		wireframeFolder.Parent = workspace
+	end
+	return wireframeFolder
 end
 
 --[[
-	Updates footprint visualization position and color
-	Shows the actual grid cells the object will occupy
+	Updates wireframe visualization (only if enabled and visible)
 ]]
-local function updateFootprintVisualization(occupiedCells, isValid)
-	if not footprintFolder or not BuildState.previewModel then
-		return
-	end
+local function updateWireframe(occupiedCells, isValid)
+	if not WIREFRAME_ENABLED or not footprintVisible then return end
 
-	-- Clear old wireframe
-	footprintFolder:ClearAllChildren()
+	local folder = ensureWireframeFolder()
+	if not folder then return end
 
-	-- Only show if visible
-	if not footprintVisible then
-		return
-	end
+	folder:ClearAllChildren()
 
-	-- Use the cells passed in (already calculated from snapObjectWithFootprint)
-	if not occupiedCells or #occupiedCells == 0 then
-		return
-	end
+	if not occupiedCells or #occupiedCells == 0 then return end
 
-	-- Use BlockUtility for bounding box calculation
 	local gridOrigin = BuildState.getGridOrigin()
 	local cellsCFrame, cellsSize = BlockUtility.calculateBoundsFromCells(
 		occupiedCells,
@@ -82,74 +73,45 @@ local function updateFootprintVisualization(occupiedCells, isValid)
 		gridOrigin
 	)
 
-	if not cellsCFrame then
-		return
-	end
+	if not cellsCFrame then return end
 
-	-- Create simple wireframe outline for the occupied cells
-	local color = isValid and CELL_COLOR_VALID or CELL_COLOR_INVALID
-	local wireframeFolder = WireframeUtility.createWireframe(
-		"PreviewWireframe",
-		0.08,  -- Line thickness
-		color,
-		CELL_TRANSPARENCY
-	)
-
-	-- Update wireframe to match the cell bounds
-	WireframeUtility.updateWireframe(wireframeFolder, cellsCFrame, cellsSize, 0)
-
-	wireframeFolder.Parent = footprintFolder
+	local color = isValid and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(255, 100, 100)
+	local wireframe = WireframeUtility.createWireframe("PreviewWireframe", 0.08, color, 0.3)
+	WireframeUtility.updateWireframe(wireframe, cellsCFrame, cellsSize, 0)
+	wireframe.Parent = folder
 end
 
 --[[
-	Destroys footprint visualization
+	Destroys wireframe
 ]]
-local function destroyFootprintVisualization()
-	if footprintFolder then
-		footprintFolder:Destroy()
-		footprintFolder = nil
+local function destroyWireframe()
+	if wireframeFolder then
+		wireframeFolder:Destroy()
+		wireframeFolder = nil
 	end
 end
 
 --[[
-	Sets footprint visualization visibility
-]]
-local function setFootprintVisible(visible)
-	footprintVisible = visible
-
-	if footprintFolder then
-		local wireframe = footprintFolder:FindFirstChild("ObjectWireframe")
-		if wireframe then
-			local transparency = visible and CELL_TRANSPARENCY or 1
-			WireframeUtility.setTransparency(wireframe, transparency)
-		end
-	end
-end
-
---[[
-	Toggles footprint visualization visibility
+	Toggles wireframe visibility
 ]]
 function PlaceMode.toggleFootprint()
-	footprintVisible = not footprintVisible
-
-	-- Create footprint if it doesn't exist and we're turning it on
-	if footprintVisible and not footprintFolder and BuildState.cachedFootprint then
-		createFootprintVisualization(BuildState.cachedFootprint)
+	if not WIREFRAME_ENABLED then
+		print("[PlaceMode] Wireframe is disabled in settings")
+		return
 	end
-
-	setFootprintVisible(footprintVisible)
+	footprintVisible = not footprintVisible
+	print("[PlaceMode] Wireframe:", footprintVisible and "ON" or "OFF")
 end
 
 --[[
-	Returns whether footprint is visible
+	Returns whether wireframe is visible
 ]]
 function PlaceMode.isFootprintVisible()
-	return footprintVisible
+	return WIREFRAME_ENABLED and footprintVisible
 end
 
 --[[
 	Starts placement mode for an object
-	@param objectTemplate - The object to place (from ReplicatedStorage)
 ]]
 function PlaceMode.start(objectTemplate, metadata)
 	if BuildState.isPlacing then
@@ -161,7 +123,7 @@ function PlaceMode.start(objectTemplate, metadata)
 		PermissionClient = require(script.Parent.Parent.Plot.PermissionClient)
 	end
 
-	-- Multiplayer-only: require a claimed plot OR build permission on another plot
+	-- Require a claimed plot OR build permission on another plot
 	local hasOwnPlot = BuildState.currentPlotId ~= nil
 	local permittedOwners = PermissionClient.getPermittedPlotOwners()
 	local hasPermittedPlots = #permittedOwners > 0
@@ -186,10 +148,11 @@ function PlaceMode.start(objectTemplate, metadata)
 		return
 	end
 
+	-- Make preview more transparent and non-collidable (avoids overlap with glow)
 	for _, part in ipairs(preview:GetDescendants()) do
 		if part:IsA("BasePart") then
 			part.CanCollide = false
-			part.Transparency = 0.5  -- Semi-transparent preview
+			part.Transparency = 0.8
 		end
 	end
 
@@ -198,17 +161,14 @@ function PlaceMode.start(objectTemplate, metadata)
 	BuildState.cachedFootprint = footprint
 	BuildState.isPlacing = true
 	BuildState.currentRotation = 0
-	BuildState.copiedMetadata = metadata  -- Store copied metadata for placement
-
-	-- Create wireframe (visibility controlled by P key)
-	createFootprintVisualization(footprint)
+	BuildState.copiedMetadata = metadata
 
 	BuildState.clearRenderConnection()
 	BuildState.renderConnection = RunService.RenderStepped:Connect(function()
 		PlaceMode.updatePreview()
 	end)
 
-	print("Started placement for:", objectTemplate.Name)
+	print("[PlaceMode] Started placement for:", objectTemplate.Name)
 end
 
 --[[
@@ -222,16 +182,14 @@ function PlaceMode.cancel()
 		BuildState.previewModel = nil
 	end
 
-	-- Clean up highlight and wireframe
-	ObjectHighlight.hide()
-	destroyFootprintVisualization()
+	ObjectHighlight.destroy()
+	destroyWireframe()
 
 	BuildState.isPlacing = false
 	BuildState.currentObject = nil
 	BuildState.cachedFootprint = nil
 	BuildState.currentRotation = 0
 
-	-- Reset target plot tracking
 	currentTargetPlotType = nil
 	currentTargetOwnerUserId = nil
 	currentTargetGridOrigin = nil
@@ -241,12 +199,8 @@ end
 	Rotates the current placement preview by 90 degrees
 ]]
 function PlaceMode.rotate()
-	if not BuildState.isPlacing then
-		return
-	end
-
+	if not BuildState.isPlacing then return end
 	BuildState.currentRotation = (BuildState.currentRotation + 1) % 4
-	print("Rotated to:", BuildState.currentRotation * 90, "degrees")
 end
 
 --[[
@@ -269,21 +223,14 @@ function PlaceMode.confirm()
 	end
 
 	local position = BuildState.previewModel.PrimaryPart.CFrame.Position
+	local inRegion = BuildRegion.isInRegion(position)
 
-	local inRegion, plotType, ownerUserId = BuildRegion.isInRegion(position)
 	if not inRegion then
 		warn("Cannot place here - outside build region!")
 		return false
 	end
 
-	-- Use the grid origin for the target plot (determined during updatePreview)
-	local gridOrigin
-	if currentTargetGridOrigin then
-		gridOrigin = currentTargetGridOrigin
-	else
-		gridOrigin = BuildState.getGridOrigin()
-	end
-
+	local gridOrigin = currentTargetGridOrigin or BuildState.getGridOrigin()
 	local canPlace = GridSnapper.checkPlacement(
 		position,
 		footprint,
@@ -297,32 +244,24 @@ function PlaceMode.confirm()
 		return false
 	end
 
-	-- Send placement request to server (multiplayer-only)
-	local PlaceObjectEvent = BuildState.Remotes:WaitForChild("PlaceObject")
-
-	-- Get occupied cells from preview (already calculated in updatePreview)
 	local occupiedCells = BuildState.currentOccupiedCells
 	if not occupiedCells or #occupiedCells == 0 then
-		warn("[PlaceMode] No occupied cells available for placement!")
+		warn("[PlaceMode] No occupied cells available!")
 		return false
 	end
 
-	-- DEBUG: Log what we're sending
-	print("[PlaceMode] Sending to server:")
-	print("  Template:", BuildState.currentObject.Name)
-	print("  Rotation:", BuildState.currentRotation)
-	print("  Occupied cells:", #occupiedCells)
-	for i, cell in ipairs(occupiedCells) do
-		print("    [" .. i .. "]", cell.x, cell.y, cell.z)
+	if DEBUG_PLACEMENT then
+		print("[PlaceMode] Sending:", BuildState.currentObject.Name, "cells:", #occupiedCells)
 	end
 
+	local PlaceObjectEvent = BuildState.Remotes:WaitForChild("PlaceObject")
 	PlaceObjectEvent:FireServer(
 		BuildState.currentObject.Name,
-		occupiedCells,  -- Send cells instead of position
+		occupiedCells,
 		BuildState.currentRotation,
-		BuildState.copiedMetadata  -- Send copied metadata (color/material)
+		BuildState.copiedMetadata
 	)
-	print("[PlaceMode] Placement request sent")
+
 	return true
 end
 
@@ -330,42 +269,39 @@ end
 	Updates preview position and validates placement
 ]]
 function PlaceMode.updatePreview()
+	DebugProfiler.start("PM.Total")
+
 	if not BuildState.isPlacing or not BuildState.previewModel then
+		DebugProfiler.stop("PM.Total")
 		return
 	end
 
 	local footprint = BuildState.cachedFootprint
 	if not footprint or not BuildState.previewModel.PrimaryPart then
+		DebugProfiler.stop("PM.Total")
 		return
 	end
 
+	-- Raycast
+	DebugProfiler.start("PM.Raycast")
 	local mouse = BuildState.mouse
 	local ray = mouse.UnitRay
 
-	-- Build filter list (reuses cached RaycastParams)
 	local filterList = {BuildState.previewModel}
 	local footprintVis = workspace:FindFirstChild("FootprintVisualization")
-	if footprintVis then
-		table.insert(filterList, footprintVis)
-	end
-	-- Filter out debug spheres
-	local debugFolder = workspace:FindFirstChild("DebugSpheres")
-	if debugFolder then
-		table.insert(filterList, debugFolder)
-	end
+	if footprintVis then table.insert(filterList, footprintVis) end
 	cachedRaycastParams.FilterDescendantsInstances = filterList
 
 	local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, cachedRaycastParams)
+	DebugProfiler.stop("PM.Raycast")
 
 	if not result then
+		DebugProfiler.stop("PM.Total")
 		return
 	end
 
-	local placementPosition = result.Position
-	local GRID_SIZE = GridCore.GRID_SIZE
-	local hitPlacedObject = false
-
-	-- Determine which plot we're targeting based on hit position
+	-- Determine target plot
+	DebugProfiler.start("PM.Region")
 	local regionInfo = BuildRegion.getRegionInfo(result.Position)
 	local gridOrigin
 
@@ -375,29 +311,30 @@ function PlaceMode.updatePreview()
 		currentTargetGridOrigin = regionInfo.gridOrigin
 		gridOrigin = regionInfo.gridOrigin
 	else
-		-- Not in any valid region, use own plot's grid (will fail validation later)
 		currentTargetPlotType = nil
 		currentTargetOwnerUserId = nil
 		currentTargetGridOrigin = nil
 		gridOrigin = BuildState.getGridOrigin()
 	end
+	DebugProfiler.stop("PM.Region")
 
-	-- Check if we hit a placed object or occupied cell
-	local placedObj = nil
-	if result.Instance then
-		placedObj = PlaceMode.checkHitPlacedObject(result.Instance)
-	end
+	-- Calculate placement position
+	DebugProfiler.start("PM.Position")
+	local placementPosition = result.Position
+	local GRID_SIZE = GridCore.GRID_SIZE
 
-	-- Fallback: check if hit CELL is occupied (handles thin geometry like slopes)
+	-- Check if we hit a placed object
+	local placedObj = PlaceMode.findPlacedObject(result.Instance)
+
+	-- Fallback: check if hit cell is occupied
 	if not placedObj then
 		local hitCellX, hitCellY, hitCellZ = GridCore.worldToGrid(result.Position, gridOrigin)
 		local hitCellKey = GridCore.cellKey(hitCellX, hitCellY, hitCellZ)
 		placedObj = BuildState.occupiedGrid[hitCellKey]
 	end
 
-	hitPlacedObject = placedObj ~= nil
 	if placedObj then
-		-- Use surface normal to determine placement direction
+		-- Place adjacent to hit object using surface normal
 		local normal = result.Normal
 		local absNX, absNY, absNZ = math.abs(normal.X), math.abs(normal.Y), math.abs(normal.Z)
 
@@ -410,28 +347,25 @@ function PlaceMode.updatePreview()
 			dirZ = normal.Z > 0 and 1 or -1
 		end
 
-		-- Offset hit position slightly INWARD to avoid boundary rounding issues
-		-- This ensures we get the cell of the block we hit, not the adjacent one
 		local offsetPos = result.Position - (normal * 0.1)
 		local hitCellX, hitCellY, hitCellZ = GridCore.worldToGrid(offsetPos, gridOrigin)
 
-		-- Place on the adjacent cell in the direction of the surface normal
 		local adjCellX = hitCellX + dirX
 		local adjCellY = math.max(0, hitCellY + dirY)
 		local adjCellZ = hitCellZ + dirZ
 
-		-- Convert to world position
 		placementPosition = Vector3.new(
 			gridOrigin.X + adjCellX * GRID_SIZE + GRID_SIZE / 2,
 			gridOrigin.Y + adjCellY * GRID_SIZE + GRID_SIZE / 2,
 			gridOrigin.Z + adjCellZ * GRID_SIZE + GRID_SIZE / 2
 		)
 	end
+	DebugProfiler.stop("PM.Position")
 
-	-- Calculate object size from template
+	-- Snap to grid
+	DebugProfiler.start("PM.Snap")
 	local objectSize, bottomOffset = PlaceMode.getObjectDimensions(BuildState.currentObject)
-
-	local snappedCFrame, rotatedFootprint, occupiedCells = GridSnapper.snapObjectWithFootprint(
+	local snappedCFrame, _, occupiedCells = GridSnapper.snapObjectWithFootprint(
 		placementPosition,
 		footprint,
 		BuildState.currentRotation,
@@ -439,79 +373,59 @@ function PlaceMode.updatePreview()
 		objectSize,
 		bottomOffset
 	)
-
-	-- Store occupied cells for use in confirm() and visualization
 	BuildState.currentOccupiedCells = occupiedCells
-
 	BuildState.previewModel:SetPrimaryPartCFrame(snappedCFrame)
+	DebugProfiler.stop("PM.Snap")
 
-	-- Validate placement
+	-- Validate
+	DebugProfiler.start("PM.Validate")
 	local snappedPosition = snappedCFrame.Position
 	local inRegion = BuildRegion.isInRegion(snappedPosition)
-	local canPlace, conflicts = GridSnapper.checkPlacement(
+	local canPlace = GridSnapper.checkPlacement(
 		snappedPosition,
 		footprint,
 		BuildState.currentRotation,
 		BuildState.occupiedGrid,
 		gridOrigin
 	)
-
 	local isValid = inRegion and canPlace
+	DebugProfiler.stop("PM.Validate")
 
-	-- Show highlight around preview (white = valid, red = invalid)
+	-- Update visuals
+	DebugProfiler.start("PM.Highlight")
 	ObjectHighlight.showBuild(BuildState.previewModel, isValid)
+	DebugProfiler.stop("PM.Highlight")
 
-	-- Update wireframe position and color using the calculated cells
-	updateFootprintVisualization(occupiedCells, isValid)
+	if WIREFRAME_ENABLED then
+		DebugProfiler.start("PM.Wireframe")
+		updateWireframe(occupiedCells, isValid)
+		DebugProfiler.stop("PM.Wireframe")
+	end
+
+	DebugProfiler.stop("PM.Total")
 end
 
 --[[
-	Checks if a hit instance is part of a placed object
+	Finds placed object from hit instance
 ]]
-function PlaceMode.checkHitPlacedObject(hitInstance)
-	local hitObject = hitInstance
-	local checkObject = hitInstance
+function PlaceMode.findPlacedObject(hitInstance)
+	if not hitInstance then return nil end
 
-	-- Walk up hierarchy to find the root Model
-	while checkObject.Parent and checkObject.Parent ~= workspace do
-		if checkObject.Parent:IsA("Model") then
-			hitObject = checkObject.Parent
-		end
-		if checkObject.Parent.Name == "PlacedObjects" then
-			break
-		end
-		checkObject = checkObject.Parent
+	-- Quick check: has ObjectId attribute
+	if hitInstance:GetAttribute("ObjectId") then
+		return hitInstance
 	end
 
-	-- Check tracked placed objects (singleplayer)
-	for _, placedObj in ipairs(BuildState.placedObjects) do
-		if placedObj == hitInstance or placedObj == hitObject or hitInstance:IsDescendantOf(placedObj) then
-			return placedObj
+	-- Walk up to find Model with ObjectId
+	local current = hitInstance
+	while current and current ~= workspace do
+		if current:GetAttribute("ObjectId") then
+			return current
 		end
-	end
-
-	-- Check tracked plot objects (multiplayer)
-	for _, placedObj in pairs(BuildState.plotObjects) do
-		if placedObj == hitInstance or placedObj == hitObject or hitInstance:IsDescendantOf(placedObj) then
-			return placedObj
+		if current.Parent and current.Parent.Name == "PlacedObjects" then
+			return current
 		end
-	end
-
-	-- Fallback: Check if in PlacedObjects folder
-	local placedFolder = workspace:FindFirstChild("PlacedObjects")
-	if placedFolder and (hitInstance:IsDescendantOf(placedFolder) or hitObject:IsDescendantOf(placedFolder)) then
-		local obj = hitObject
-		while obj.Parent and obj.Parent ~= placedFolder and obj.Parent ~= workspace do
-			obj = obj.Parent
-		end
-		if obj.Parent == placedFolder then
-			return obj
-		end
-	end
-
-	-- Last fallback: If hitObject has ObjectId attribute (server-placed block)
-	if hitObject:GetAttribute("ObjectId") then
-		return hitObject
+		current = current.Parent
 	end
 
 	return nil
@@ -521,23 +435,17 @@ end
 	Gets object dimensions from template
 ]]
 function PlaceMode.getObjectDimensions(templateObj)
-	local objectSize, bottomOffset
-
 	if templateObj:IsA("Model") and templateObj.PrimaryPart then
 		local bbCFrame, size = templateObj:GetBoundingBox()
-		objectSize = size
 		local bbBottom = bbCFrame.Position.Y - (size.Y / 2)
-		bottomOffset = templateObj.PrimaryPart.Position.Y - bbBottom
+		local bottomOffset = templateObj.PrimaryPart.Position.Y - bbBottom
+		return size, bottomOffset
 	elseif templateObj:IsA("BasePart") then
-		objectSize = templateObj.Size
-		bottomOffset = objectSize.Y / 2
+		return templateObj.Size, templateObj.Size.Y / 2
 	else
 		local _, size = templateObj:GetBoundingBox()
-		objectSize = size
-		bottomOffset = size.Y / 2
+		return size, size.Y / 2
 	end
-
-	return objectSize, bottomOffset
 end
 
 return PlaceMode

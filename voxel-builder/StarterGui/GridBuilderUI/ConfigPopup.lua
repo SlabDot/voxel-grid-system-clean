@@ -147,7 +147,7 @@ local function createColorButton(colorData, index, isDefault)
 	btn.BorderSizePixel = 0
 	btn.AutoButtonColor = false
 	btn.Text = ""
-	btn.ZIndex = 1
+	btn.ZIndex = 102
 	btn.Parent = ui.configContent
 	UIFramework.addCorner(btn, 6)
 
@@ -199,6 +199,7 @@ local function createMaterialButton(matData, index, isDefault)
 	btn.TextColor3 = Colors.TextSecondary
 	btn.TextSize = 10
 	btn.Font = Enum.Font.GothamBold
+	btn.ZIndex = 102
 	btn.Parent = ui.configContent
 	UIFramework.addCorner(btn, 6)
 
@@ -269,6 +270,7 @@ function ConfigPopup.create()
 	popup.AnchorPoint = Vector2.new(1, 0.5)
 	popup.BackgroundColor3 = Colors.Background
 	popup.BackgroundTransparency = 0.05
+	popup.ZIndex = 100  -- High ZIndex to appear above other UI
 	popup.Visible = false
 	popup.Parent = ui.screenGui
 	UIFramework.addCorner(popup, 12)
@@ -283,6 +285,7 @@ function ConfigPopup.create()
 	header.Size = UDim2.new(1, -16, 0, 50)
 	header.Position = UDim2.new(0, 8, 0, 8)
 	header.BackgroundTransparency = 1
+	header.ZIndex = 101
 	header.Parent = popup
 
 	-- 3D Preview icon (left side)
@@ -292,6 +295,7 @@ function ConfigPopup.create()
 	iconFrame.Position = UDim2.new(0, 0, 0.5, 0)
 	iconFrame.AnchorPoint = Vector2.new(0, 0.5)
 	iconFrame.BackgroundColor3 = Colors.Panel
+	iconFrame.ZIndex = 102
 	iconFrame.Parent = header
 	UIFramework.addCorner(iconFrame, 8)
 	ui.configIconFrame = iconFrame
@@ -307,6 +311,7 @@ function ConfigPopup.create()
 	titleLabel.TextSize = 14
 	titleLabel.Font = Enum.Font.GothamBold
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.ZIndex = 102
 	titleLabel.Parent = header
 
 	local blockNameLabel = Instance.new("TextLabel")
@@ -319,6 +324,7 @@ function ConfigPopup.create()
 	blockNameLabel.TextSize = 11
 	blockNameLabel.Font = Enum.Font.Gotham
 	blockNameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	blockNameLabel.ZIndex = 102
 	blockNameLabel.Parent = header
 	ui.configBlockName = blockNameLabel
 
@@ -333,6 +339,7 @@ function ConfigPopup.create()
 	closeBtn.TextColor3 = Colors.TextSecondary
 	closeBtn.TextSize = 14
 	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.ZIndex = 102
 	closeBtn.Parent = header
 	UIFramework.addCorner(closeBtn, 6)
 	closeBtn.MouseButton1Click:Connect(function()
@@ -345,6 +352,7 @@ function ConfigPopup.create()
 	tabContainer.Size = UDim2.new(1, -16, 0, 32)
 	tabContainer.Position = UDim2.new(0, 8, 0, 64)
 	tabContainer.BackgroundTransparency = 1
+	tabContainer.ZIndex = 101
 	tabContainer.Parent = popup
 
 	local tabLayout = Instance.new("UIListLayout")
@@ -363,6 +371,7 @@ function ConfigPopup.create()
 	colorTab.TextSize = 11
 	colorTab.Font = Enum.Font.GothamBold
 	colorTab.LayoutOrder = 1
+	colorTab.ZIndex = 102
 	colorTab.Parent = tabContainer
 	UIFramework.addCorner(colorTab, 6)
 	colorTab.MouseButton1Click:Connect(function()
@@ -380,6 +389,7 @@ function ConfigPopup.create()
 	resetBtn.TextSize = 16
 	resetBtn.Font = Enum.Font.Gotham
 	resetBtn.LayoutOrder = 2
+	resetBtn.ZIndex = 102
 	resetBtn.Parent = tabContainer
 	UIFramework.addCorner(resetBtn, 6)
 	resetBtn.MouseButton1Click:Connect(function()
@@ -396,6 +406,7 @@ function ConfigPopup.create()
 	materialTab.TextSize = 11
 	materialTab.Font = Enum.Font.GothamBold
 	materialTab.LayoutOrder = 3
+	materialTab.ZIndex = 102
 	materialTab.Parent = tabContainer
 	UIFramework.addCorner(materialTab, 6)
 	materialTab.MouseButton1Click:Connect(function()
@@ -415,6 +426,7 @@ function ConfigPopup.create()
 	content.ScrollBarImageColor3 = Colors.SlotBorder
 	content.CanvasSize = UDim2.new(0, 0, 0, 0)
 	content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	content.ZIndex = 101
 	content.Parent = popup
 	UIFramework.addCorner(content, 8)
 	ui.configContent = content

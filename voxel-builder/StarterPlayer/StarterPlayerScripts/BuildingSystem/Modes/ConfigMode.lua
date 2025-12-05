@@ -19,10 +19,6 @@ local hoveredObject = nil
 local isConfiguring = false
 local renderConnection = nil
 
--- Config highlight color (yellow/orange)
-local CONFIG_OUTLINE_COLOR = Color3.fromRGB(251, 191, 36)
-local CONFIG_FILL_COLOR = Color3.fromRGB(255, 200, 80)
-
 --[[
 	Updates config preview (highlights object under mouse in yellow)
 	Uses RaycastManager for throttled/cached raycasting
@@ -47,10 +43,8 @@ local function updatePreview()
 		hoveredObject = targetObject
 
 		if targetObject then
-			-- Use custom yellow highlight for config mode
-			ObjectHighlight.show(targetObject, CONFIG_OUTLINE_COLOR, CONFIG_FILL_COLOR, 0.5)
+			ObjectHighlight.showConfig(targetObject)
 		else
-			-- No target, hide highlight
 			ObjectHighlight.hide()
 		end
 	end

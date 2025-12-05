@@ -14,19 +14,23 @@ local BuildState = require(script.Parent.BuildState)
 
 local BlockWireframes = {}
 
+-- Settings
+local WIREFRAMES_ENABLED = false  -- Master switch - set to true to enable block wireframes
+
 -- Configuration
 local LINE_THICKNESS = 0.08
 local LINE_COLOR = Color3.fromRGB(100, 200, 255)  -- Blue wireframe
 local LINE_TRANSPARENCY = 0.6
 
 -- State
-local wireframesVisible = true  -- ENABLED: Show block wireframes
+local wireframesVisible = false  -- Start hidden (toggle with P key if enabled)
 local wireframeStorage = {}  -- {objectId = wireframeFolder}
 
 --[[
 	Adds wireframe to a placed object
 ]]
 function BlockWireframes.addWireframe(object)
+	if not WIREFRAMES_ENABLED then return end
 	if not object then return end
 
 	local objectId = object:GetAttribute("ObjectId")
@@ -146,6 +150,11 @@ end
 	Toggles wireframe visibility for all placed blocks
 ]]
 function BlockWireframes.toggle()
+	if not WIREFRAMES_ENABLED then
+		print("[BlockWireframes] Wireframes are disabled in settings")
+		return
+	end
+
 	wireframesVisible = not wireframesVisible
 
 	local transparency = wireframesVisible and LINE_TRANSPARENCY or 1
@@ -185,6 +194,8 @@ end
 	Adds wireframes to all currently placed objects
 ]]
 function BlockWireframes.addAllWireframes(placedObjects, plotObjects)
+	if not WIREFRAMES_ENABLED then return end
+
 	-- Add wireframes to single-player placed objects
 	if placedObjects then
 		for _, object in ipairs(placedObjects) do
