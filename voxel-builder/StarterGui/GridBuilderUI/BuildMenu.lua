@@ -13,6 +13,9 @@ local UIHelpers = require(script.Parent.UIHelpers)
 local BuildMenu = {}
 BuildMenu.onBlockSelected = nil  -- Set by init.lua
 
+-- Connection tracking for cleanup
+local connections = {}
+
 -- ============================================================================
 -- SELECTION HIGHLIGHT
 -- ============================================================================
@@ -228,7 +231,9 @@ function BuildMenu.create()
 	searchConstraint.MinTextSize, searchConstraint.MaxTextSize = 9, 12
 	searchConstraint.Parent = searchBox
 
-	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	-- Track search box connection for cleanup
+	if connections.searchBox then connections.searchBox:Disconnect() end
+	connections.searchBox = searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		BuildMenu.performSearch(searchBox.Text)
 	end)
 
@@ -292,6 +297,15 @@ function BuildMenu.create()
 			-- Don't clear selectedBlock - keep it for reopening and Copy feature
 			-- Just clear the card reference since the UI will be gone
 			state.selectedBlockCard = nil
+
+			-- Clean up connections
+			for name, conn in pairs(connections) do
+				if conn then conn:Disconnect() end
+			end
+			connections = {}
+
+			-- Clean up viewport connections (3D previews)
+			UIFramework.Preview3D.cleanupConnections(state.viewportConnections)
 		end,
 	})
 

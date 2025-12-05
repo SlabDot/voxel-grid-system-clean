@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
 local MenuManager = UIFramework.MenuManager
 local Colors = UIFramework.Colors  -- Use UIFramework theme colors
+local Toast = UIFramework.Toast
 local UIState = require(script.Parent.UIState)
 
 local ConfigPopup = {}
@@ -86,6 +87,27 @@ local function clearContent()
 	end
 end
 
+-- Send config change to server with validation and error handling
+local function sendConfigChange(block, changeType, value)
+	local objectId = block and block:GetAttribute("ObjectId")
+	if not objectId then
+		warn("[ConfigPopup] Block has no ObjectId")
+		Toast.error("Block has no ObjectId", 2)
+		return false
+	end
+
+	local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local configureRemote = Remotes and Remotes:FindFirstChild("ConfigureBlock")
+	if not configureRemote then
+		warn("[ConfigPopup] ConfigureBlock remote not found")
+		Toast.error("Server not ready", 2)
+		return false
+	end
+
+	configureRemote:FireServer(objectId, changeType, value)
+	return true
+end
+
 local function updateColorSelection(index)
 	local ui = UIState.ui
 	selectedColorIndex = index
@@ -138,29 +160,44 @@ local function updateMaterialSelection(index)
 	end
 end
 
-local function createColorButton(colorData, index, isDefault)
+-- Unified button creation for color/material options
+local function createOptionButton(config)
+	-- config: { type = "color"|"material", data, index, isDefault }
 	local ui = UIState.ui
+	local isColor = config.type == "color"
+
 	local btn = Instance.new("TextButton")
-	btn.Name = "Color_" .. index
+	btn.Name = (isColor and "Color_" or "Material_") .. config.index
 	btn.Size = UDim2.new(1, 0, 1, 0)
-	btn.BackgroundColor3 = colorData.color
+	btn.BackgroundColor3 = isColor and config.data.color or Colors.SlotBg
 	btn.BorderSizePixel = 0
 	btn.AutoButtonColor = false
-	btn.Text = ""
 	btn.ZIndex = 102
 	btn.Parent = ui.configContent
 	UIFramework.addCorner(btn, 6)
 
+	-- Material buttons show abbreviated text
+	if not isColor then
+		btn.Text = config.data.name:sub(1, 3)
+		btn.TextColor3 = Colors.TextSecondary
+		btn.TextSize = 10
+		btn.Font = Enum.Font.GothamBold
+	else
+		btn.Text = ""
+	end
+
 	-- Add stroke for selection (starts subtle)
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = Colors.SlotBorder
-	stroke.Thickness = 2
+	stroke.Thickness = isColor and 2 or 1
 	stroke.Transparency = 0.5
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border  -- Render on border, more visible
+	if isColor then
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	end
 	stroke.Parent = btn
 
 	-- Default indicator (small "D" badge)
-	if isDefault then
+	if config.isDefault then
 		local badge = Instance.new("TextLabel")
 		badge.Name = "DefaultBadge"
 		badge.Size = UDim2.new(0, 14, 0, 14)
@@ -176,73 +213,24 @@ local function createColorButton(colorData, index, isDefault)
 	end
 
 	btn.MouseButton1Click:Connect(function()
-		updateColorSelection(index)
-		-- Apply color to block
 		local block = UIState.state.configTarget
-		if block then
-			ConfigPopup.applyColor(block, colorData)
+		if isColor then
+			updateColorSelection(config.index)
+			if block then ConfigPopup.applyColor(block, config.data) end
+		else
+			updateMaterialSelection(config.index)
+			if block then ConfigPopup.applyMaterial(block, config.data) end
 		end
 	end)
 
 	return btn
 end
 
-local function createMaterialButton(matData, index, isDefault)
-	local ui = UIState.ui
-	local btn = Instance.new("TextButton")
-	btn.Name = "Material_" .. index
-	btn.Size = UDim2.new(1, 0, 1, 0)
-	btn.BackgroundColor3 = Colors.SlotBg
-	btn.BorderSizePixel = 0
-	btn.AutoButtonColor = false
-	btn.Text = matData.name:sub(1, 3)
-	btn.TextColor3 = Colors.TextSecondary
-	btn.TextSize = 10
-	btn.Font = Enum.Font.GothamBold
-	btn.ZIndex = 102
-	btn.Parent = ui.configContent
-	UIFramework.addCorner(btn, 6)
-
-	-- Add stroke for selection (starts subtle)
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Colors.SlotBorder
-	stroke.Thickness = 1
-	stroke.Transparency = 0.5
-	stroke.Parent = btn
-
-	-- Default indicator
-	if isDefault then
-		local badge = Instance.new("TextLabel")
-		badge.Name = "DefaultBadge"
-		badge.Size = UDim2.new(0, 14, 0, 14)
-		badge.Position = UDim2.new(1, -2, 0, 2)
-		badge.AnchorPoint = Vector2.new(1, 0)
-		badge.BackgroundColor3 = Colors.Panel
-		badge.Text = "D"
-		badge.TextColor3 = Colors.TextSecondary
-		badge.TextSize = 9
-		badge.Font = Enum.Font.GothamBold
-		badge.Parent = btn
-		UIFramework.addCorner(badge, 4)
-	end
-
-	btn.MouseButton1Click:Connect(function()
-		updateMaterialSelection(index)
-		-- Apply material to block
-		local block = UIState.state.configTarget
-		if block then
-			ConfigPopup.applyMaterial(block, matData)
-		end
-	end)
-
-	return btn
-end
-
--- Use UIFramework's 3D preview system
-local previewConnections = {}
+-- Use UIFramework's 3D preview system (connections tracked in UIState for consistent cleanup)
 local function create3DPreview(template, parent)
+	local state = UIState.state
 	-- Clean up existing preview
-	UIFramework.Preview3D.cleanupConnections(previewConnections)
+	UIFramework.Preview3D.cleanupConnections(state.configPreviewConnections)
 
 	for _, child in ipairs(parent:GetChildren()) do
 		if child:IsA("ViewportFrame") then
@@ -252,8 +240,8 @@ local function create3DPreview(template, parent)
 
 	if not template then return end
 
-	-- Create 3D preview with connection tracking
-	UIFramework.create3DPreview(template, parent, UDim2.new(1, 0, 1, 0), previewConnections)
+	-- Create 3D preview with connection tracking via UIState
+	UIFramework.create3DPreview(template, parent, UDim2.new(1, 0, 1, 0), state.configPreviewConnections)
 end
 
 -- ============================================================================
@@ -596,8 +584,8 @@ function ConfigPopup._doClose()
 	state.configPopupOpen = false
 	state.configTarget = nil
 
-	-- Clean up preview connections
-	UIFramework.Preview3D.cleanupConnections(previewConnections)
+	-- Clean up preview connections (using UIState for consistency)
+	UIFramework.Preview3D.cleanupConnections(state.configPreviewConnections)
 
 	UIFramework.smoothTween(ui.configPopup, {BackgroundTransparency = 1}, 0.15):Play()
 	task.delay(0.15, function() ui.configPopup.Visible = false end)
@@ -629,8 +617,12 @@ function ConfigPopup.populateColors()
 
 	local colors = getColorsList()
 	for i, colorData in ipairs(colors) do
-		local isDefault = (i == defaultColorIndex)
-		createColorButton(colorData, i, isDefault)
+		createOptionButton({
+			type = "color",
+			data = colorData,
+			index = i,
+			isDefault = (i == defaultColorIndex),
+		})
 	end
 
 	-- Apply current selection
@@ -645,8 +637,12 @@ function ConfigPopup.populateMaterials()
 
 	local materials = getMaterialsList()
 	for i, matData in ipairs(materials) do
-		local isDefault = (i == defaultMaterialIndex)
-		createMaterialButton(matData, i, isDefault)
+		createOptionButton({
+			type = "material",
+			data = matData,
+			index = i,
+			isDefault = (i == defaultMaterialIndex),
+		})
 	end
 
 	-- Apply current selection
@@ -706,17 +702,8 @@ function ConfigPopup.applyColor(block, colorData)
 	-- Mark as having unsaved changes
 	UIState.state.hasUnsavedChanges = true
 
-	-- Send to server for replication (server will set attribute and broadcast to all clients)
-	local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
-	if Remotes then
-		local configureRemote = Remotes:FindFirstChild("ConfigureBlock")
-		if configureRemote then
-			local objectId = block:GetAttribute("ObjectId")
-			if objectId then
-				configureRemote:FireServer(objectId, "color", colorData.name)
-			end
-		end
-	end
+	-- Send to server for replication
+	sendConfigChange(block, "color", colorData.name)
 end
 
 function ConfigPopup.applyMaterial(block, matData)
@@ -726,6 +713,7 @@ function ConfigPopup.applyMaterial(block, matData)
 	local material = Enum.Material[matData.id]
 	if not material then
 		warn("[ConfigPopup] Invalid material:", matData.id)
+		Toast.error("Invalid material: " .. tostring(matData.id), 2)
 		return
 	end
 
@@ -746,17 +734,8 @@ function ConfigPopup.applyMaterial(block, matData)
 	-- Mark as having unsaved changes
 	UIState.state.hasUnsavedChanges = true
 
-	-- Send to server for replication (server will set attribute and broadcast to all clients)
-	local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
-	if Remotes then
-		local configureRemote = Remotes:FindFirstChild("ConfigureBlock")
-		if configureRemote then
-			local objectId = block:GetAttribute("ObjectId")
-			if objectId then
-				configureRemote:FireServer(objectId, "material", matData.id)
-			end
-		end
-	end
+	-- Send to server for replication
+	sendConfigChange(block, "material", matData.id)
 end
 
 return ConfigPopup

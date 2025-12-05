@@ -20,6 +20,12 @@ local SaveMenu = require(script.Parent.SaveMenu)
 local ManageMenu = require(script.Parent.ManageMenu)
 local CurrencyDisplay = require(script.Parent.CurrencyDisplay)
 local PlotBoardClient = require(script.Parent.PlotBoardClient)
+local SettingsMenu = require(script.Parent.SettingsMenu)
+local StoreMenu = require(script.Parent.StoreMenu)
+local SpinsMenu = require(script.Parent.SpinsMenu)
+local SabotageMenu = require(script.Parent.SabotageMenu)
+local LoyaltyMenu = require(script.Parent.LoyaltyMenu)
+local AssetsMenu = require(script.Parent.AssetsMenu)
 
 local RightSideUI = {}
 
@@ -39,6 +45,12 @@ function RightSideUI.initialize(UIState)
 	SaveMenu.create(UIState)
 	ManageMenu.create(UIState)
 	PlotBoardClient.create(UIState)
+	SettingsMenu.create(UIState)
+	StoreMenu.create(UIState)
+	SpinsMenu.create(UIState)
+	SabotageMenu.create(UIState)
+	LoyaltyMenu.create(UIState)
+	AssetsMenu.create(UIState)
 
 	-- Wire up callbacks
 	RightMenuBar.onSaveClick = function()
@@ -53,7 +65,43 @@ function RightSideUI.initialize(UIState)
 		end
 	end
 
-	print("[RightSideUI] Initialized!")
+	RightMenuBar.onStoreClick = function()
+		if StoreMenu.toggle then
+			StoreMenu.toggle()
+		end
+	end
+
+	RightMenuBar.onSpinsClick = function()
+		if SpinsMenu.toggle then
+			SpinsMenu.toggle()
+		end
+	end
+
+	RightMenuBar.onSabotageClick = function()
+		if SabotageMenu.toggle then
+			SabotageMenu.toggle()
+		end
+	end
+
+	RightMenuBar.onAssetsClick = function()
+		if AssetsMenu.toggle then
+			AssetsMenu.toggle()
+		end
+	end
+
+	RightMenuBar.onLoyaltyClick = function()
+		if LoyaltyMenu.toggle then
+			LoyaltyMenu.toggle()
+		end
+	end
+
+	RightMenuBar.onSettingsClick = function()
+		if SettingsMenu.toggle then
+			SettingsMenu.toggle()
+		end
+	end
+
+	print("[RightSideUI] Initialized with all 8 menus!")
 end
 
 -- ============================================================================
@@ -63,5 +111,11 @@ RightSideUI.RightMenuBar = RightMenuBar
 RightSideUI.SaveMenu = SaveMenu
 RightSideUI.ManageMenu = ManageMenu
 RightSideUI.CurrencyDisplay = CurrencyDisplay
+RightSideUI.SettingsMenu = SettingsMenu
+RightSideUI.StoreMenu = StoreMenu
+RightSideUI.SpinsMenu = SpinsMenu
+RightSideUI.SabotageMenu = SabotageMenu
+RightSideUI.LoyaltyMenu = LoyaltyMenu
+RightSideUI.AssetsMenu = AssetsMenu
 
 return RightSideUI

@@ -53,6 +53,8 @@ UIFramework.UIComponents = require(script.Parent.Components.UIComponents)
 UIFramework.DefaultTools = require(script.Parent.Components.DefaultTools)
 UIFramework.BaseMenu = require(script.Parent.Components.BaseMenu)
 UIFramework.BasePopup = require(script.Parent.Components.BasePopup)
+UIFramework.Slider = require(script.Parent.Components.Slider)
+UIFramework.Toggle = require(script.Parent.Components.Toggle)
 
 -- ============================================================================
 -- LOAD MANAGER MODULES
@@ -100,6 +102,12 @@ UIFramework.BasePopup._popupManager = UIFramework.PopupManager
 -- UIComponents
 UIFramework.UIComponents._framework = UIFramework
 
+-- Slider
+UIFramework.Slider._framework = UIFramework
+
+-- Toggle
+UIFramework.Toggle._framework = UIFramework
+
 -- Short aliases for common modules
 UIFramework.Device = UIFramework.DeviceDetection
 UIFramework.Responsive = UIFramework.ResponsiveScaling
@@ -115,6 +123,10 @@ UIFramework.Colors = UIFramework.Theme.Colors
 UIFramework.addCorner = UIFramework.Styling.addCorner
 UIFramework.addStroke = UIFramework.Styling.addStroke
 UIFramework.addPadding = UIFramework.Styling.addPadding
+UIFramework.addPaddingCustom = UIFramework.Styling.addPaddingCustom
+UIFramework.createImage = UIFramework.Styling.createImage
+UIFramework.createBackgroundImage = UIFramework.Styling.createBackgroundImage
+UIFramework.createImageButton = UIFramework.Styling.createImageButton
 
 -- Animations
 UIFramework.smoothTween = UIFramework.Animations.smoothTween
@@ -155,6 +167,18 @@ UIFramework.create3DPreview = UIFramework.Preview3D.create3DPreview
 -- Default Tools
 UIFramework.getDefaultTools = UIFramework.DefaultTools.getDefaultTools
 UIFramework.ToolColors = UIFramework.DefaultTools.ToolColors
+
+-- Slider
+UIFramework.createSlider = UIFramework.Slider.create
+
+-- Toggle
+UIFramework.createToggle = UIFramework.Toggle.create
+
+-- UIComponents helpers
+UIFramework.createScrollContainer = UIFramework.UIComponents.createScrollContainer
+UIFramework.createPopupHeader = UIFramework.UIComponents.createPopupHeader
+UIFramework.addHoverEffect = UIFramework.UIComponents.addHoverEffect
+UIFramework.createToggleRow = UIFramework.UIComponents.createToggleRow
 
 -- Layout Defaults
 UIFramework.getDeviceConfig = UIFramework.LayoutDefaults.getDeviceConfig
