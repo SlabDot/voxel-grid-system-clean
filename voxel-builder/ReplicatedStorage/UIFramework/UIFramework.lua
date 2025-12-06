@@ -44,6 +44,7 @@ UIFramework.Grid = require(script.Parent.Layout.Grid)
 UIFramework.ResponsiveScaling = require(script.Parent.Layout.ResponsiveScaling)
 UIFramework.Preview3D = require(script.Parent.Layout.Preview3D)
 UIFramework.LayoutDefaults = require(script.Parent.Layout.LayoutDefaults)
+UIFramework.SceneUI = require(script.Parent.Layout.SceneUI)
 
 -- ============================================================================
 -- LOAD COMPONENT MODULES
@@ -107,6 +108,10 @@ UIFramework.Slider._framework = UIFramework
 
 -- Toggle
 UIFramework.Toggle._framework = UIFramework
+
+-- SceneUI
+UIFramework.SceneUI._menuManager = UIFramework.MenuManager
+UIFramework.SceneUI._animations = UIFramework.Animations
 
 -- Short aliases for common modules
 UIFramework.Device = UIFramework.DeviceDetection
@@ -201,6 +206,15 @@ UIFramework.playShimmer = UIFramework.Effects.playShimmer
 UIFramework.playPulse = UIFramework.Effects.playPulse
 UIFramework.playShake = UIFramework.Effects.playShake
 UIFramework.applyGlow = UIFramework.Effects.applyGlow
+
+-- SceneUI (for scene-based UI elements in ForAvilip folder)
+UIFramework.getSceneFolder = UIFramework.SceneUI.getSceneFolder
+UIFramework.cloneSceneUI = UIFramework.SceneUI.clone
+UIFramework.findByPath = UIFramework.SceneUI.findByPath
+UIFramework.wireButton = UIFramework.SceneUI.wireButton
+UIFramework.wireCloseButton = UIFramework.SceneUI.wireCloseButton
+UIFramework.createSceneMenu = UIFramework.SceneUI.createMenu
+UIFramework.spinTo = UIFramework.SceneUI.spinTo
 
 -- ============================================================================
 -- HELPER: Create Extended Colors
