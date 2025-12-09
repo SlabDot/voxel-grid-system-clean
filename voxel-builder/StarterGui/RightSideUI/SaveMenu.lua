@@ -1,6 +1,13 @@
 --[[
 	SaveMenu - Save slot management popup
 
+	Uses pre-built UI from DoneScreens/SaveMenu via SceneUI.get()
+
+	Framework Integration:
+	- Uses Grid system for positioning (centered popup)
+	- Uses UIFramework animations and sound effects
+	- Uses Focus Mode for immersive overlay
+
 	Shows:
 	- Current build (auto-save) indicator
 	- 3 save slots with folder icons and info
@@ -11,8 +18,17 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
 local MenuManager = UIFramework.MenuManager
-local UI = UIFramework.UIComponents
+local SceneUI = UIFramework.SceneUI
 local Toast = UIFramework.Toast
+local Grid = UIFramework.Grid
+
+-- Colors for styling (fallback if UIState not available)
+local DefaultColors = {
+	Success = Color3.fromRGB(87, 242, 135),
+	TextPrimary = Color3.fromRGB(255, 255, 255),
+	TextMuted = Color3.fromRGB(140, 140, 155),
+	SlotHover = Color3.fromRGB(60, 60, 75),
+}
 
 local SaveMenu = {}
 
@@ -34,11 +50,22 @@ local BlockConfiguredEvent = nil
 -- CONFIGURATION
 -- ============================================================================
 local CONFIG = {
-	MENU_WIDTH = 450,
-	MENU_HEIGHT = 500,
-	SLOT_HEIGHT = 85,
+	SCENE_NAME = "SaveMenu",
 	MAX_SLOTS = 3,
 	SWITCH_COOLDOWN = 5, -- Seconds between slot switches
+
+	-- Grid positioning (24 columns x 48 rows)
+	GRID = {
+		colSpan = 10,       -- Width in grid columns
+		rowSpan = 26,       -- Height in grid rows
+		topOffset = 8,      -- Offset from top in rows
+	},
+}
+
+-- Internal state
+local state = {
+	frame = nil,
+	focusMode = nil,
 }
 
 -- Cooldown tracking
@@ -104,129 +131,95 @@ function SaveMenu.create(uiState)
 		end
 	end
 
-	-- Main popup frame
-	local menu = Instance.new("Frame")
-	menu.Name = "SaveMenu"
-	menu.Size = UDim2.new(0, CONFIG.MENU_WIDTH, 0, CONFIG.MENU_HEIGHT)
-	menu.Position = UDim2.new(0.5, 0, 0.5, 0)
-	menu.AnchorPoint = Vector2.new(0.5, 0.5)
-	menu.BackgroundColor3 = Colors.Background
-	menu.BackgroundTransparency = 0.05
-	menu.Visible = false
+	-- ========== GET UI FROM DONESCREENS ==========
+	local menu = SceneUI.get(CONFIG.SCENE_NAME)
+	if not menu then
+		warn("[SaveMenu] " .. CONFIG.SCENE_NAME .. " not found in DoneScreens!")
+		return
+	end
+
+	-- Store in state
+	state.frame = menu
+
+	-- Reparent to main screenGui for proper layering
 	menu.Parent = ui.screenGui
-
-	UIFramework.addCorner(menu, 14)
-	UIFramework.addStroke(menu, Colors.SlotBorder, 2)
-
+	menu.Visible = false
 	ui.saveMenu = menu
 	UIFramework.registerComponent("SaveMenu", menu)
 
-	-- Header
-	local header = Instance.new("Frame")
-	header.Name = "Header"
-	header.Size = UDim2.new(1, -24, 0, 50)
-	header.Position = UDim2.new(0, 12, 0, 12)
-	header.BackgroundTransparency = 1
-	header.Parent = menu
+	-- Apply Grid positioning
+	local position, size = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+	menu.Position = position
+	menu.Size = size
+	menu.AnchorPoint = Vector2.new(0.5, 0)
 
-	local title = UI.createLabel({
-		name = "Title",
-		text = "Saved Builds",
-		size = UDim2.new(0.6, 0, 0, 24),
-		color = Colors.TextPrimary,
-		font = Enum.Font.GothamBold,
-		minSize = 14, maxSize = 20,
-		parent = header,
-	})
+	-- Create focus mode (background overlay + zoom)
+	state.focusMode = UIFramework.createFocusMode(menu, ui.screenGui)
 
-	local slotCount = UI.createLabel({
-		name = "SlotCount",
-		text = "0/3 slots used",
-		size = UDim2.new(0.6, 0, 0, 16),
-		position = UDim2.new(0, 0, 0, 28),
-		color = Colors.TextMuted,
-		font = Enum.Font.Gotham,
-		minSize = 10, maxSize = 12,
-		parent = header,
-	})
-	ui.saveSlotCount = slotCount
+	-- Prepare popup animations (scale/fade effects)
+	UIFramework.preparePopup(menu)
 
-	-- Close button
-	local closeBtn = UI.createButton({
-		name = "CloseBtn",
-		size = UDim2.new(0, 32, 0, 32),
-		position = UDim2.new(1, 0, 0, 0),
-		anchor = Vector2.new(1, 0),
-		bgColor = Colors.SlotBg,
-		text = "X",
-		textColor = Colors.TextSecondary,
-		cornerRadius = 6, minSize = 12, maxSize = 16,
-		parent = header,
-	})
-	closeBtn.MouseButton1Click:Connect(function()
-		SaveMenu.close()
+	-- Listen for viewport changes (responsive)
+	UIFramework.onViewportChanged("SaveMenu", function()
+		local newPos, newSize = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+		menu.Position = newPos
+		menu.Size = newSize
 	end)
 
-	-- Slot list scroll frame
-	local slotList = Instance.new("ScrollingFrame")
-	slotList.Name = "SlotList"
-	slotList.Size = UDim2.new(1, -24, 1, -130)
-	slotList.Position = UDim2.new(0, 12, 0, 70)
-	slotList.BackgroundColor3 = Colors.Panel
-	slotList.BackgroundTransparency = 0.5
-	slotList.BorderSizePixel = 0
-	slotList.ScrollBarThickness = 4
-	slotList.ScrollBarImageColor3 = Colors.SlotBorder
-	slotList.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	slotList.Parent = menu
+	-- Get references to UI elements
+	local content = menu:FindFirstChild("Content")
+	local header = menu:FindFirstChild("Header")
 
-	UIFramework.addCorner(slotList, 8)
+	-- SlotList reference
+	local slotList = content and content:FindFirstChild("SlotList")
 	ui.saveSlotList = slotList
 
-	local listLayout = Instance.new("UIListLayout")
-	listLayout.Padding = UDim.new(0, 8)
-	listLayout.Parent = slotList
+	-- Store slot templates and hide them (we'll clone them for real data)
+	ui.slotTemplate = slotList and slotList:FindFirstChild("Slot_1")
+	if ui.slotTemplate then
+		ui.slotTemplate = ui.slotTemplate:Clone()
+		-- Remove the pre-existing slots (we'll create them dynamically)
+		for _, child in ipairs(slotList:GetChildren()) do
+			if child:IsA("Frame") and child.Name:match("^Slot_") then
+				child:Destroy()
+			end
+		end
+	end
 
-	local listPadding = Instance.new("UIPadding")
-	listPadding.PaddingTop = UDim.new(0, 8)
-	listPadding.PaddingBottom = UDim.new(0, 8)
-	listPadding.PaddingLeft = UDim.new(0, 8)
-	listPadding.PaddingRight = UDim.new(0, 8)
-	listPadding.Parent = slotList
+	-- Get header title reference (for updating slot count info)
+	local headerTxT = header and header:FindFirstChild("HeaderTxT")
+	local titleLabel = headerTxT and headerTxT:FindFirstChild("TxT")
+	ui.saveSlotCount = titleLabel -- We'll update the header text with slot info
 
-	-- "Save Current" button
-	local saveBtn = UI.createButton({
-		name = "SaveCurrentBtn",
-		size = UDim2.new(0.5, -18, 0, 40),
-		position = UDim2.new(0, 12, 1, -52),
-		bgColor = Colors.Success,
-		text = "Save Build",
-		textColor = Colors.Background,
-		cornerRadius = 8, minSize = 12, maxSize = 16,
-		parent = menu,
-	})
-	saveBtn.MouseButton1Click:Connect(function()
-		SaveMenu.showSlotPicker()
-	end)
+	-- Wire close button
+	local closeBtn = header and header:FindFirstChild("CloseButton")
+	if closeBtn then
+		closeBtn.MouseButton1Click:Connect(function()
+			SaveMenu.close()
+		end)
+	end
+
+	-- Wire Save button (Content.SaveBtn.Button)
+	local saveBtnFrame = content and content:FindFirstChild("SaveBtn")
+	local saveBtn = saveBtnFrame and saveBtnFrame:FindFirstChild("Button")
+	if saveBtn then
+		saveBtn.MouseButton1Click:Connect(function()
+			SaveMenu.showSlotPicker()
+		end)
+	end
 	ui.saveCurrentBtn = saveBtn
 
-	-- "Clear Plot" button (for testing)
-	local clearBtn = UI.createButton({
-		name = "ClearPlotBtn",
-		size = UDim2.new(0.5, -18, 0, 40),
-		position = UDim2.new(0.5, 6, 1, -52),
-		bgColor = Color3.fromRGB(200, 80, 80),
-		text = "Clear Plot",
-		textColor = Colors.Background,
-		cornerRadius = 8, minSize = 12, maxSize = 16,
-		parent = menu,
-	})
-	clearBtn.MouseButton1Click:Connect(function()
-		SaveMenu.clearPlot()
-	end)
+	-- Wire Clear button (Content.ClearBtn.Button)
+	local clearBtnFrame = content and content:FindFirstChild("ClearBtn")
+	local clearBtn = clearBtnFrame and clearBtnFrame:FindFirstChild("Button")
+	if clearBtn then
+		clearBtn.MouseButton1Click:Connect(function()
+			SaveMenu.clearPlot()
+		end)
+	end
 	ui.clearPlotBtn = clearBtn
 
-	-- ========== SWITCH CONFIRMATION POPUP ==========
+	-- ========== SWITCH CONFIRMATION POPUP (created programmatically) ==========
 	local confirmPopup = Instance.new("Frame")
 	confirmPopup.Name = "SwitchConfirmPopup"
 	confirmPopup.Size = UDim2.new(0, 300, 0, 150)
@@ -241,66 +234,71 @@ function SaveMenu.create(uiState)
 	UIFramework.addStroke(confirmPopup, Colors.Primary, 2)
 
 	-- Popup title
-	local confirmTitle = UI.createLabel({
-		name = "Title",
-		text = "Save before switching?",
-		size = UDim2.new(1, -20, 0, 24),
-		position = UDim2.new(0, 10, 0, 15),
-		color = Colors.TextPrimary,
-		font = Enum.Font.GothamBold,
-		minSize = 12, maxSize = 16,
-		parent = confirmPopup,
-	})
+	local confirmTitle = Instance.new("TextLabel")
+	confirmTitle.Name = "Title"
+	confirmTitle.Size = UDim2.new(1, -20, 0, 24)
+	confirmTitle.Position = UDim2.new(0, 10, 0, 15)
+	confirmTitle.BackgroundTransparency = 1
+	confirmTitle.Text = "Save before switching?"
+	confirmTitle.TextColor3 = Colors.TextPrimary
+	confirmTitle.TextScaled = true
+	confirmTitle.Font = Enum.Font.GothamBold
+	confirmTitle.TextXAlignment = Enum.TextXAlignment.Left
+	confirmTitle.Parent = confirmPopup
 
-	local confirmDesc = UI.createLabel({
-		name = "Desc",
-		text = "Your current build will be lost if not saved.",
-		size = UDim2.new(1, -20, 0, 20),
-		position = UDim2.new(0, 10, 0, 45),
-		color = Colors.TextMuted,
-		font = Enum.Font.Gotham,
-		minSize = 10, maxSize = 12,
-		parent = confirmPopup,
-	})
+	local confirmDesc = Instance.new("TextLabel")
+	confirmDesc.Name = "Desc"
+	confirmDesc.Size = UDim2.new(1, -20, 0, 20)
+	confirmDesc.Position = UDim2.new(0, 10, 0, 45)
+	confirmDesc.BackgroundTransparency = 1
+	confirmDesc.Text = "Your current build will be lost if not saved."
+	confirmDesc.TextColor3 = Colors.TextMuted
+	confirmDesc.TextScaled = true
+	confirmDesc.Font = Enum.Font.Gotham
+	confirmDesc.TextXAlignment = Enum.TextXAlignment.Left
+	confirmDesc.Parent = confirmPopup
 
 	-- Save & Switch button
-	local saveAndSwitchBtn = UI.createButton({
-		name = "SaveAndSwitch",
-		size = UDim2.new(1, -20, 0, 32),
-		position = UDim2.new(0, 10, 0, 75),
-		bgColor = Colors.Success,
-		text = "Save & Switch",
-		textColor = Colors.Background,
-		cornerRadius = 6, minSize = 11, maxSize = 14,
-		parent = confirmPopup,
-	})
+	local saveAndSwitchBtn = Instance.new("TextButton")
+	saveAndSwitchBtn.Name = "SaveAndSwitch"
+	saveAndSwitchBtn.Size = UDim2.new(1, -20, 0, 32)
+	saveAndSwitchBtn.Position = UDim2.new(0, 10, 0, 75)
+	saveAndSwitchBtn.BackgroundColor3 = Colors.Success
+	saveAndSwitchBtn.Text = "Save & Switch"
+	saveAndSwitchBtn.TextColor3 = Colors.Background
+	saveAndSwitchBtn.TextScaled = true
+	saveAndSwitchBtn.Font = Enum.Font.GothamBold
 	saveAndSwitchBtn.ZIndex = 11
+	saveAndSwitchBtn.Parent = confirmPopup
+	UIFramework.addCorner(saveAndSwitchBtn, 6)
 
 	-- Switch without saving button
-	local switchOnlyBtn = UI.createButton({
-		name = "SwitchOnly",
-		size = UDim2.new(0.48, 0, 0, 28),
-		position = UDim2.new(0, 10, 0, 112),
-		bgColor = Color3.fromRGB(180, 80, 80),
-		text = "Don't Save",
-		textColor = Colors.TextPrimary,
-		cornerRadius = 6, minSize = 10, maxSize = 12,
-		parent = confirmPopup,
-	})
+	local switchOnlyBtn = Instance.new("TextButton")
+	switchOnlyBtn.Name = "SwitchOnly"
+	switchOnlyBtn.Size = UDim2.new(0.48, 0, 0, 28)
+	switchOnlyBtn.Position = UDim2.new(0, 10, 0, 112)
+	switchOnlyBtn.BackgroundColor3 = Color3.fromRGB(180, 80, 80)
+	switchOnlyBtn.Text = "Don't Save"
+	switchOnlyBtn.TextColor3 = Colors.TextPrimary
+	switchOnlyBtn.TextScaled = true
+	switchOnlyBtn.Font = Enum.Font.GothamMedium
 	switchOnlyBtn.ZIndex = 11
+	switchOnlyBtn.Parent = confirmPopup
+	UIFramework.addCorner(switchOnlyBtn, 6)
 
 	-- Cancel button
-	local cancelSwitchBtn = UI.createButton({
-		name = "Cancel",
-		size = UDim2.new(0.48, 0, 0, 28),
-		position = UDim2.new(0.52, 0, 0, 112),
-		bgColor = Colors.Panel,
-		text = "Cancel",
-		textColor = Colors.TextSecondary,
-		cornerRadius = 6, minSize = 10, maxSize = 12,
-		parent = confirmPopup,
-	})
+	local cancelSwitchBtn = Instance.new("TextButton")
+	cancelSwitchBtn.Name = "Cancel"
+	cancelSwitchBtn.Size = UDim2.new(0.48, 0, 0, 28)
+	cancelSwitchBtn.Position = UDim2.new(0.52, 0, 0, 112)
+	cancelSwitchBtn.BackgroundColor3 = Colors.Panel
+	cancelSwitchBtn.Text = "Cancel"
+	cancelSwitchBtn.TextColor3 = Colors.TextSecondary
+	cancelSwitchBtn.TextScaled = true
+	cancelSwitchBtn.Font = Enum.Font.GothamMedium
 	cancelSwitchBtn.ZIndex = 11
+	cancelSwitchBtn.Parent = confirmPopup
+	UIFramework.addCorner(cancelSwitchBtn, 6)
 
 	ui.switchConfirmPopup = confirmPopup
 	ui.pendingSwitchSlot = nil
@@ -490,9 +488,6 @@ function SaveMenu.create(uiState)
 		renameInput.Text = ""
 	end)
 
-	-- Prepare popup animations
-	UIFramework.preparePopup(menu)
-
 	-- Register with MenuManager
 	MenuManager.registerMenu({
 		id = "saveMenu",
@@ -500,10 +495,26 @@ function SaveMenu.create(uiState)
 		layer = MenuManager.Layer.FLOATING_POPUP,
 		onOpen = function()
 			UIState.state.saveMenuOpen = true
+			-- Sound effect
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupOpen()
+			end
+			-- Show focus mode (background overlay)
+			if state.focusMode then
+				state.focusMode.show()
+			end
 			SaveMenu.refreshSlots()
 		end,
 		onClose = function()
 			UIState.state.saveMenuOpen = false
+			-- Sound effect
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupClose()
+			end
+			-- Hide focus mode
+			if state.focusMode then
+				state.focusMode.hide()
+			end
 			-- Also close any sub-popups
 			if ui.switchConfirmPopup then
 				ui.switchConfirmPopup.Visible = false
@@ -577,131 +588,97 @@ function SaveMenu.refreshSlots()
 		})
 	end
 
-	ui.saveSlotCount.Text = usedCount .. "/3 slots used • Active: Slot " .. activeSlot
+	-- Update header text with slot info (if available)
+	if ui.saveSlotCount then
+		ui.saveSlotCount.Text = "Saved Builds (" .. usedCount .. "/3)"
+	end
 end
 
 -- ============================================================================
--- CREATE SLOT CARD
+-- CREATE SLOT CARD (uses template from DoneScreens)
 -- ============================================================================
 function SaveMenu.createSlotCard(data)
 	local ui = UIState.ui
 	local Colors = UIState.Colors
 
-	local card = Instance.new("Frame")
+	-- Clone from template
+	if not ui.slotTemplate then
+		warn("[SaveMenu] No slot template available!")
+		return nil
+	end
+
+	local card = ui.slotTemplate:Clone()
 	card.Name = "Slot_" .. data.slotIndex
-	card.Size = UDim2.new(1, 0, 0, CONFIG.SLOT_HEIGHT)
-	-- Highlight active slot with different background
-	card.BackgroundColor3 = data.isActive and Color3.fromRGB(50, 70, 50) or Colors.SlotBg
-	card.Parent = ui.saveSlotList
 	card.LayoutOrder = data.slotIndex
+	card.Parent = ui.saveSlotList
 
-	UIFramework.addCorner(card, 8)
-
-	-- Active indicator border
+	-- Highlight active slot
 	if data.isActive then
-		UIFramework.addStroke(card, Colors.Success, 2)
-	end
-
-	-- Icon area (left side)
-	local iconFrame = Instance.new("Frame")
-	iconFrame.Name = "Icon"
-	iconFrame.Size = UDim2.new(0, 60, 0, 60)
-	iconFrame.Position = UDim2.new(0, 10, 0.5, 0)
-	iconFrame.AnchorPoint = Vector2.new(0, 0.5)
-	iconFrame.BackgroundColor3 = Colors.Panel
-	iconFrame.Parent = card
-	UIFramework.addCorner(iconFrame, 6)
-
-	-- Icon text
-	local iconText = Instance.new("TextLabel")
-	iconText.Size = UDim2.new(1, 0, 1, 0)
-	iconText.BackgroundTransparency = 1
-	iconText.Font = Enum.Font.GothamBold
-	iconText.TextScaled = true
-	iconText.Parent = iconFrame
-
-	if data.isLocked then
-		iconText.Text = "$"
-		iconText.TextColor3 = Color3.fromRGB(255, 200, 50)
-	elseif data.isEmpty then
-		iconText.Text = tostring(data.slotIndex)
-		iconText.TextColor3 = Colors.TextMuted
-	else
-		iconText.Text = tostring(data.slotIndex)
-		iconText.TextColor3 = Colors.Success
-	end
-
-	local iconConstraint = Instance.new("UITextSizeConstraint")
-	iconConstraint.MinTextSize = 16
-	iconConstraint.MaxTextSize = 32
-	iconConstraint.Parent = iconText
-
-	-- Slot name with active indicator
-	local displayName = data.name
-	if data.isActive then
-		displayName = displayName .. " (Active)"
-	end
-
-	local nameLabel = UI.createLabel({
-		name = "Name",
-		text = displayName,
-		size = UDim2.new(1, -140, 0, 20),
-		position = UDim2.new(0, 78, 0, 10),
-		color = data.isActive and Colors.Success or (data.isLocked and Colors.TextMuted or Colors.TextPrimary),
-		font = Enum.Font.GothamBold,
-		minSize = 11, maxSize = 14,
-		parent = card,
-	})
-
-	-- Object count
-	if data.objectCount and not data.isEmpty then
-		UI.createLabel({
-			name = "ObjectCount",
-			text = data.objectCount .. " blocks",
-			size = UDim2.new(1, -140, 0, 16),
-			position = UDim2.new(0, 78, 0, 32),
-			color = Colors.TextMuted,
-			font = Enum.Font.Gotham,
-			minSize = 9, maxSize = 11,
-			parent = card,
-		})
-	end
-
-	-- Date
-	if data.savedAt and not data.isEmpty then
-		UI.createLabel({
-			name = "Date",
-			text = formatDate(data.savedAt),
-			size = UDim2.new(1, -140, 0, 14),
-			position = UDim2.new(0, 78, 0, 50),
-			color = Colors.TextMuted,
-			font = Enum.Font.Gotham,
-			minSize = 8, maxSize = 10,
-			parent = card,
-		})
-	end
-
-	-- Premium indicator
-	if data.isPremium then
-		local premiumBadge = Instance.new("TextLabel")
-		premiumBadge.Name = "PremiumBadge"
-		premiumBadge.Size = UDim2.new(0, 20, 0, 14)
-		premiumBadge.Position = UDim2.new(0, 78, 0, 50)
-		premiumBadge.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
-		premiumBadge.Text = "P"
-		premiumBadge.TextColor3 = Colors.Background
-		premiumBadge.TextScaled = true
-		premiumBadge.Font = Enum.Font.GothamBold
-		premiumBadge.Parent = card
-		UIFramework.addCorner(premiumBadge, 3)
-
-		if data.savedAt and not data.isEmpty then
-			premiumBadge.Position = UDim2.new(0, 78 + 80, 0, 50)
+		card.BackgroundColor3 = Color3.fromRGB(50, 70, 50)
+		-- Add active stroke
+		local existingStroke = card:FindFirstChildOfClass("UIStroke")
+		if existingStroke then
+			existingStroke.Color = Colors.Success
+			existingStroke.Thickness = 2
+		else
+			UIFramework.addStroke(card, Colors.Success, 2)
 		end
 	end
 
-	-- Lock overlay for locked slots (slot 3 purchase)
+	-- Update Icon text
+	local iconFrame = card:FindFirstChild("Icon")
+	local iconText = iconFrame and iconFrame:FindFirstChild("IconText")
+	if iconText then
+		if data.isLocked then
+			iconText.Text = "$"
+			iconText.TextColor3 = Color3.fromRGB(255, 200, 50)
+		elseif data.isEmpty then
+			iconText.Text = tostring(data.slotIndex)
+			iconText.TextColor3 = Colors.TextMuted
+		else
+			iconText.Text = tostring(data.slotIndex)
+			iconText.TextColor3 = Colors.Success
+		end
+	end
+
+	-- Update Name label
+	local nameLabel = card:FindFirstChild("Name")
+	if nameLabel then
+		local displayName = data.name
+		if data.isActive then
+			displayName = displayName .. " (Active)"
+		end
+		nameLabel.Text = displayName
+		nameLabel.TextColor3 = data.isActive and Colors.Success or (data.isLocked and Colors.TextMuted or Colors.TextPrimary)
+	end
+
+	-- Update ObjectCount label
+	local objectCountLabel = card:FindFirstChild("ObjectCount")
+	if objectCountLabel then
+		if data.objectCount and not data.isEmpty then
+			objectCountLabel.Text = data.objectCount .. " blocks"
+			objectCountLabel.Visible = true
+		else
+			objectCountLabel.Text = "Empty"
+			objectCountLabel.Visible = true
+		end
+	end
+
+	-- Update Date label
+	local dateLabel = card:FindFirstChild("Date")
+	if dateLabel then
+		if data.savedAt and not data.isEmpty then
+			dateLabel.Text = formatDate(data.savedAt)
+			dateLabel.Visible = true
+		else
+			dateLabel.Text = ""
+			dateLabel.Visible = false
+		end
+	end
+
+	-- Handle locked slots (slot 3 purchase)
 	if data.isLocked then
+		-- Create lock overlay
 		local lockOverlay = Instance.new("Frame")
 		lockOverlay.Name = "LockOverlay"
 		lockOverlay.Size = UDim2.new(1, 0, 1, 0)
@@ -712,66 +689,57 @@ function SaveMenu.createSlotCard(data)
 		UIFramework.addCorner(lockOverlay, 8)
 
 		-- Buy button for slot 3
-		local buyBtn = UI.createButton({
-			name = "BuyBtn",
-			size = UDim2.new(0, 100, 0, 36),
-			position = UDim2.new(0.5, 0, 0.5, 0),
-			anchor = Vector2.new(0.5, 0.5),
-			bgColor = Color3.fromRGB(255, 200, 50),
-			text = "Buy Slot 3",
-			textColor = Color3.fromRGB(30, 30, 30),
-			cornerRadius = 6, minSize = 11, maxSize = 14,
-			parent = card,
-		})
+		local buyBtn = Instance.new("TextButton")
+		buyBtn.Name = "BuyBtn"
+		buyBtn.Size = UDim2.new(0.4, 0, 0.5, 0)
+		buyBtn.Position = UDim2.new(0.5, 0, 0.5, 0)
+		buyBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+		buyBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
+		buyBtn.Text = "Buy Slot 3"
+		buyBtn.TextColor3 = Color3.fromRGB(30, 30, 30)
+		buyBtn.TextScaled = true
+		buyBtn.Font = Enum.Font.GothamBold
 		buyBtn.ZIndex = 3
+		buyBtn.Parent = card
+		UIFramework.addCorner(buyBtn, 6)
 
 		buyBtn.MouseButton1Click:Connect(function()
 			SaveMenu.purchaseSlot3()
 		end)
+
+		-- Hide action button for locked slots
+		local actionBtn = card:FindFirstChild("ActionBtn")
+		if actionBtn then
+			actionBtn.Visible = false
+		end
 	else
-		-- Click area for switching (created FIRST, lower z-index)
-		local clickArea = Instance.new("TextButton")
-		clickArea.Name = "ClickArea"
-		clickArea.Size = UDim2.new(1, -50, 1, 0)
-		clickArea.BackgroundTransparency = 1
-		clickArea.Text = ""
-		clickArea.ZIndex = 1
-		clickArea.Parent = card
+		-- Wire up ActionBtn
+		local actionBtn = card:FindFirstChild("ActionBtn")
+		if actionBtn then
+			actionBtn.MouseButton1Click:Connect(function()
+				SaveMenu.showSlotActions(data.slotIndex, data.isEmpty, data.name)
+			end)
+		end
 
-		-- Action button (menu) - created AFTER click area, higher z-index
-		local actionBtn = UI.createButton({
-			name = "ActionBtn",
-			size = UDim2.new(0, 36, 0, 36),
-			position = UDim2.new(1, -10, 0.5, 0),
-			anchor = Vector2.new(1, 0.5),
-			bgColor = Colors.Panel,
-			text = "...",
-			textColor = Colors.TextSecondary,
-			cornerRadius = 6, minSize = 14, maxSize = 20,
-			parent = card,
-		})
-		actionBtn.ZIndex = 3
+		-- Wire up ClickArea
+		local clickArea = card:FindFirstChild("ClickArea")
+		if clickArea then
+			local normalBg = data.isActive and Color3.fromRGB(50, 70, 50) or card.BackgroundColor3
 
-		actionBtn.MouseButton1Click:Connect(function()
-			SaveMenu.showSlotActions(data.slotIndex, data.isEmpty, data.name)
-		end)
+			clickArea.MouseEnter:Connect(function()
+				UIFramework.smoothTween(card, { BackgroundColor3 = Colors.SlotHover }):Play()
+			end)
+			clickArea.MouseLeave:Connect(function()
+				UIFramework.smoothTween(card, { BackgroundColor3 = normalBg }):Play()
+			end)
 
-		local normalBg = data.isActive and Color3.fromRGB(50, 70, 50) or Colors.SlotBg
-
-		clickArea.MouseEnter:Connect(function()
-			UIFramework.smoothTween(card, { BackgroundColor3 = Colors.SlotHover }):Play()
-		end)
-		clickArea.MouseLeave:Connect(function()
-			UIFramework.smoothTween(card, { BackgroundColor3 = normalBg }):Play()
-		end)
-
-		-- Click to switch to this slot (set active + load build)
-		clickArea.MouseButton1Click:Connect(function()
-			-- If switching to a different slot
-			if data.slotIndex ~= UIState.state.activeSlot then
-				SaveMenu.switchToSlot(data.slotIndex)
-			end
-		end)
+			clickArea.MouseButton1Click:Connect(function()
+				-- If switching to a different slot
+				if data.slotIndex ~= UIState.state.activeSlot then
+					SaveMenu.switchToSlot(data.slotIndex)
+				end
+			end)
+		end
 	end
 
 	return card

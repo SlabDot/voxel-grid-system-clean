@@ -44,6 +44,7 @@ UIFramework.Grid = require(script.Parent.Layout.Grid)
 UIFramework.ResponsiveScaling = require(script.Parent.Layout.ResponsiveScaling)
 UIFramework.Preview3D = require(script.Parent.Layout.Preview3D)
 UIFramework.LayoutDefaults = require(script.Parent.Layout.LayoutDefaults)
+UIFramework.SceneUI = require(script.Parent.Layout.SceneUI)
 
 -- ============================================================================
 -- LOAD COMPONENT MODULES
@@ -177,6 +178,91 @@ UIFramework.playShimmer = UIFramework.Effects.playShimmer
 UIFramework.playPulse = UIFramework.Effects.playPulse
 UIFramework.playShake = UIFramework.Effects.playShake
 UIFramework.applyGlow = UIFramework.Effects.applyGlow
+
+-- ============================================================================
+-- HELPER: Create Focus Mode (dim overlay behind popups)
+-- ============================================================================
+-- Returns a shared dim overlay API - all menus share ONE overlay
+-- @param popupFrame: The popup frame (unused, kept for API compatibility)
+-- @param screenGui: The ScreenGui to parent the overlay to
+-- @return table: { show(), hide(), destroy() }
+
+-- Shared overlay state
+local sharedFocusOverlay = nil
+local focusOverlayRefCount = 0
+
+function UIFramework.createFocusMode(popupFrame, screenGui)
+	local TweenService = game:GetService("TweenService")
+
+	-- Create shared overlay only once
+	if not sharedFocusOverlay or not sharedFocusOverlay.Parent then
+		sharedFocusOverlay = Instance.new("Frame")
+		sharedFocusOverlay.Name = "FocusModeOverlay"
+		sharedFocusOverlay.Size = UDim2.new(1, 0, 1, 0)
+		sharedFocusOverlay.Position = UDim2.new(0, 0, 0, 0)
+		sharedFocusOverlay.BackgroundColor3 = Color3.new(0, 0, 0)
+		sharedFocusOverlay.BackgroundTransparency = 1
+		sharedFocusOverlay.BorderSizePixel = 0
+		sharedFocusOverlay.ZIndex = 50  -- Fixed ZIndex for overlay
+		sharedFocusOverlay.Visible = false
+		sharedFocusOverlay.Parent = screenGui
+
+		-- Input blocker (prevents clicks through overlay)
+		local blocker = Instance.new("TextButton")
+		blocker.Name = "InputBlocker"
+		blocker.Size = UDim2.new(1, 0, 1, 0)
+		blocker.BackgroundTransparency = 1
+		blocker.Text = ""
+		blocker.AutoButtonColor = false
+		blocker.Parent = sharedFocusOverlay
+
+		focusOverlayRefCount = 0
+	end
+
+	local api = {}
+	local isShowing = false
+
+	function api.show()
+		if isShowing then return end
+		isShowing = true
+		focusOverlayRefCount = focusOverlayRefCount + 1
+
+		sharedFocusOverlay.Visible = true
+
+		local tween = TweenService:Create(sharedFocusOverlay,
+			TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			{ BackgroundTransparency = 0.5 }
+		)
+		tween:Play()
+	end
+
+	function api.hide()
+		if not isShowing then return end
+		isShowing = false
+		focusOverlayRefCount = math.max(0, focusOverlayRefCount - 1)
+
+		-- Only hide if no other menus are using it
+		if focusOverlayRefCount == 0 then
+			local tween = TweenService:Create(sharedFocusOverlay,
+				TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+				{ BackgroundTransparency = 1 }
+			)
+			tween:Play()
+			tween.Completed:Once(function()
+				if focusOverlayRefCount == 0 then
+					sharedFocusOverlay.Visible = false
+				end
+			end)
+		end
+	end
+
+	function api.destroy()
+		-- Just hide, don't destroy shared overlay
+		api.hide()
+	end
+
+	return api
+end
 
 -- ============================================================================
 -- HELPER: Create Extended Colors

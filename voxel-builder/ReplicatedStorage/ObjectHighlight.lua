@@ -1,214 +1,138 @@
 --[[
-	ObjectHighlight - Simple SelectionBox outline with pulse effect
+	ObjectHighlight - Shared highlight system for Build/Remove/Copy modes
 
-	Uses SelectionBox for clean wireframe outlines.
-	Features subtle pulsing transparency like voxel builders.
+	Creates consistent outline highlights around objects.
+	Only one highlight can be active at a time.
 ]]
-
-local RunService = game:GetService("RunService")
 
 local ObjectHighlight = {}
 
--- State
-local selectionBox = nil
+-- The single active highlight instance
+local activeHighlight = nil
 local currentAdornee = nil
-local pulseConnection = nil
-local pulseTime = 0
-
--- Store original transparencies
-local originalTransparencies = {}
-
--- Settings
-local LINE_THICKNESS = 0.03           -- Thin lines
-local TRANSPARENCY_MIN = 0.1          -- Most visible (pulse peak)
-local TRANSPARENCY_MAX = 0.5          -- Least visible (pulse trough)
-local SURFACE_TRANSPARENCY = 0.85     -- SelectionBox fill (mostly transparent)
-local PULSE_SPEED = 0.8               -- Slow breathing
-local TARGET_TRANSPARENCY = 0.5       -- Object semi-transparent
 
 -- Preset colors for different modes
 ObjectHighlight.Colors = {
 	Build = {
-		valid = Color3.fromRGB(255, 255, 255),   -- White
-		invalid = Color3.fromRGB(255, 85, 85),   -- Red
+		valid = {
+			outline = Color3.fromRGB(255, 255, 255),  -- White
+			fill = Color3.fromRGB(255, 255, 255),
+		},
+		invalid = {
+			outline = Color3.fromRGB(255, 85, 85),    -- Red
+			fill = Color3.fromRGB(255, 100, 100),
+		},
 	},
-	Remove = Color3.fromRGB(255, 85, 85),        -- Red
-	Copy = Color3.fromRGB(85, 170, 255),         -- Blue
-	Config = Color3.fromRGB(251, 191, 36),       -- Yellow/Orange
+	Remove = {
+		outline = Color3.fromRGB(255, 85, 85),        -- Red
+		fill = Color3.fromRGB(255, 100, 100),
+	},
+	Copy = {
+		outline = Color3.fromRGB(85, 170, 255),       -- Blue
+		fill = Color3.fromRGB(100, 180, 255),
+	},
 }
 
 --[[
-	Makes target object transparent (stores original values)
-]]
-local function makeTargetTransparent(target)
-	if not target then return end
-
-	originalTransparencies = {}
-
-	if target:IsA("Model") then
-		for _, part in ipairs(target:GetDescendants()) do
-			if part:IsA("BasePart") then
-				originalTransparencies[part] = part.Transparency
-				part.Transparency = TARGET_TRANSPARENCY
-			end
-		end
-	elseif target:IsA("BasePart") then
-		originalTransparencies[target] = target.Transparency
-		target.Transparency = TARGET_TRANSPARENCY
-	end
-end
-
---[[
-	Restores target object's original transparency
-]]
-local function restoreTargetTransparency()
-	for part, originalTrans in pairs(originalTransparencies) do
-		if part and part.Parent then
-			part.Transparency = originalTrans
-		end
-	end
-	originalTransparencies = {}
-end
-
---[[
-	Starts the pulse animation
-]]
-local function startPulse()
-	if pulseConnection then return end
-
-	pulseTime = 0
-	pulseConnection = RunService.RenderStepped:Connect(function(dt)
-		if not selectionBox then return end
-
-		pulseTime = pulseTime + dt * PULSE_SPEED
-		local alpha = (math.sin(pulseTime * math.pi * 2) + 1) / 2
-		local transparency = TRANSPARENCY_MIN + (TRANSPARENCY_MAX - TRANSPARENCY_MIN) * alpha
-
-		selectionBox.Transparency = transparency
-	end)
-end
-
---[[
-	Stops the pulse animation
-]]
-local function stopPulse()
-	if pulseConnection then
-		pulseConnection:Disconnect()
-		pulseConnection = nil
-	end
-	pulseTime = 0
-end
-
---[[
 	Creates or updates the highlight on an object
+	@param target: The object to highlight (Model or BasePart)
+	@param outlineColor: Color3 for the outline
+	@param fillColor: Color3 for the fill (optional, defaults to outlineColor)
+	@param fillTransparency: number 0-1 (optional, defaults to 0.5)
 ]]
-function ObjectHighlight.show(target, color)
+function ObjectHighlight.show(target, outlineColor, fillColor, fillTransparency)
 	if not target then
 		ObjectHighlight.hide()
 		return
 	end
 
-	-- If same target, just update color
-	if currentAdornee == target then
-		if selectionBox then
-			selectionBox.Color3 = color
-		end
+	fillColor = fillColor or outlineColor
+	fillTransparency = fillTransparency or 0.5
+
+	-- If same target, just update colors
+	if activeHighlight and currentAdornee == target then
+		activeHighlight.OutlineColor = outlineColor
+		activeHighlight.FillColor = fillColor
+		activeHighlight.FillTransparency = fillTransparency
 		return
 	end
 
-	-- Restore previous target's transparency
-	restoreTargetTransparency()
-
-	-- Make new target transparent
-	makeTargetTransparent(target)
-
-	-- Create or update SelectionBox
-	if not selectionBox then
-		selectionBox = Instance.new("SelectionBox")
-		selectionBox.Name = "ObjectHighlight"
-		selectionBox.LineThickness = LINE_THICKNESS
-		selectionBox.SurfaceTransparency = SURFACE_TRANSPARENCY
-		selectionBox.Transparency = TRANSPARENCY_MIN
+	-- Destroy old highlight if different target
+	if activeHighlight then
+		activeHighlight:Destroy()
+		activeHighlight = nil
 	end
 
-	selectionBox.Adornee = target
-	selectionBox.Color3 = color
-	selectionBox.SurfaceColor3 = color
-	selectionBox.Parent = target
+	-- Create new highlight
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "ObjectHighlight"
+	highlight.Adornee = target
+	highlight.FillTransparency = fillTransparency
+	highlight.OutlineTransparency = 0
+	highlight.OutlineColor = outlineColor
+	highlight.FillColor = fillColor
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.Parent = workspace
 
+	activeHighlight = highlight
 	currentAdornee = target
-
-	-- Start pulse animation
-	startPulse()
 end
 
 --[[
-	Updates the color without changing the target
+	Updates the highlight color without changing the target
+	@param outlineColor: Color3 for the outline
+	@param fillColor: Color3 for the fill (optional)
+	@param fillTransparency: number 0-1 (optional)
 ]]
-function ObjectHighlight.setColor(color)
-	if selectionBox then
-		selectionBox.Color3 = color
-		selectionBox.SurfaceColor3 = color
+function ObjectHighlight.setColor(outlineColor, fillColor, fillTransparency)
+	if not activeHighlight then return end
+
+	activeHighlight.OutlineColor = outlineColor
+	if fillColor then
+		activeHighlight.FillColor = fillColor
+	end
+	if fillTransparency then
+		activeHighlight.FillTransparency = fillTransparency
 	end
 end
 
 --[[
 	Sets highlight for Build mode (valid or invalid)
+	@param target: The object to highlight
+	@param isValid: boolean - true for valid placement, false for invalid
 ]]
 function ObjectHighlight.showBuild(target, isValid)
-	local color = isValid and ObjectHighlight.Colors.Build.valid or ObjectHighlight.Colors.Build.invalid
-	ObjectHighlight.show(target, color)
+	local colors = isValid and ObjectHighlight.Colors.Build.valid or ObjectHighlight.Colors.Build.invalid
+	ObjectHighlight.show(target, colors.outline, colors.fill, 0.5)
 end
 
 --[[
 	Sets highlight for Remove mode
+	@param target: The object to highlight
 ]]
 function ObjectHighlight.showRemove(target)
-	ObjectHighlight.show(target, ObjectHighlight.Colors.Remove)
+	local colors = ObjectHighlight.Colors.Remove
+	ObjectHighlight.show(target, colors.outline, colors.fill, 0.5)
 end
 
 --[[
 	Sets highlight for Copy mode
+	@param target: The object to highlight
 ]]
 function ObjectHighlight.showCopy(target)
-	ObjectHighlight.show(target, ObjectHighlight.Colors.Copy)
+	local colors = ObjectHighlight.Colors.Copy
+	ObjectHighlight.show(target, colors.outline, colors.fill, 0.5)
 end
 
 --[[
-	Sets highlight for Config mode
-]]
-function ObjectHighlight.showConfig(target)
-	ObjectHighlight.show(target, ObjectHighlight.Colors.Config)
-end
-
---[[
-	Hides the highlight
+	Hides and destroys the active highlight
 ]]
 function ObjectHighlight.hide()
-	restoreTargetTransparency()
-	stopPulse()
-
-	if selectionBox then
-		selectionBox.Adornee = nil
-		selectionBox.Parent = nil
+	if activeHighlight then
+		activeHighlight:Destroy()
+		activeHighlight = nil
+		currentAdornee = nil
 	end
-
-	currentAdornee = nil
-end
-
---[[
-	Destroys the highlight (call on mode exit)
-]]
-function ObjectHighlight.destroy()
-	restoreTargetTransparency()
-	stopPulse()
-
-	if selectionBox then
-		selectionBox:Destroy()
-		selectionBox = nil
-	end
-
-	currentAdornee = nil
 end
 
 --[[
@@ -222,7 +146,7 @@ end
 	Returns whether a highlight is currently active
 ]]
 function ObjectHighlight.isActive()
-	return selectionBox ~= nil and currentAdornee ~= nil
+	return activeHighlight ~= nil
 end
 
 return ObjectHighlight

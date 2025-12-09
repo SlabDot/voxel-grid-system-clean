@@ -305,16 +305,6 @@ function DataManager.restorePlayerBuild(player, data)
 					newObject.CFrame = finalCFrame
 				end
 
-				-- Set collision group for efficient raycasting (placed blocks only mode)
-				if newObject:IsA("BasePart") then
-					newObject.CollisionGroup = "PlacedBlocks"
-				end
-				for _, part in ipairs(newObject:GetDescendants()) do
-					if part:IsA("BasePart") then
-						part.CollisionGroup = "PlacedBlocks"
-					end
-				end
-
 				newObject.Parent = placedFolder or workspace
 
 				-- Register in PlacementHandler

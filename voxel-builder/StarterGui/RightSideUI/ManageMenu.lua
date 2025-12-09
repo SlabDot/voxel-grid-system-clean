@@ -1,23 +1,54 @@
 --[[
-	ManageMenu - Player permissions management popup
+	ManageMenu - Player permissions management popup with scene-based UI
 
-	Shows:
-	- List of all online players
-	- Toggle switches for Hide/Restrict/Build per player
+	Loads pre-built ManageMenu UI from DoneScreens folder and wires up logic.
+	Clones Player_Template for each online player and updates dynamically.
+	Features: Hide/Restrict/Build permission toggles per player.
+
+	Framework Integration:
+	- Uses Grid system for positioning (centered popup)
+	- Uses UIFramework animations and sound effects
+	- Uses Focus Mode for immersive overlay + zoom
+
+	Scene UI Structure (in StarterGui/DoneScreens/ManageMenu):
+	- ManageMenu [Frame]
+	  - Header [Frame]
+	    - HeaderTxT [Frame] > TxT [TextLabel] - "Manage Players"
+	    - CloseButton [ImageButton]
+	  - Content [Frame]
+	    - LabelsRow [Frame] - Hide/Restrict/Build column headers
+	    - PlayerList [ScrollingFrame]
+	      - Player_Template [Frame] - Template for player rows (hidden)
+	        - Avatar [Frame] > Image [ImageLabel]
+	        - DisplayName [TextLabel]
+	        - Username [TextLabel]
+	        - Toggles [Frame] > hideToggle, restrictToggle, buildToggle
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
+local SceneUI = UIFramework.SceneUI
 local MenuManager = UIFramework.MenuManager
-local UI = UIFramework.UIComponents
 local Toast = UIFramework.Toast
+local Grid = UIFramework.Grid
+local Styling = UIFramework.Styling
 
 local ManageMenu = {}
 
 -- UIState is passed during create()
 local UIState = nil
+
+-- Internal state
+local state = {
+	frame = nil,         -- Cloned ManageMenu frame
+	focusMode = nil,     -- Focus mode (background + zoom) from UIFramework
+	playerList = nil,    -- ScrollingFrame for players
+}
+
+-- Connections for cleanup
+local connections = {}
 
 -- Remotes
 local Remotes = nil
@@ -32,16 +63,15 @@ local LocalPlayer = Players.LocalPlayer
 -- Permission cache (synced from server)
 local permissionCache = {}
 
--- Online players cache (reduces server calls)
+-- Online players cache
 local onlinePlayersCache = nil
 local onlinePlayersCacheTime = 0
-local PLAYER_CACHE_DURATION = 5 -- seconds
+local PLAYER_CACHE_DURATION = 5
 
--- Toggle references for each player (so we can update without full refresh)
--- Structure: { [usedId] = { hide = toggleObj, restrict = toggleObj, build = toggleObj } }
+-- Toggle references for each player
 local playerToggles = {}
 
--- Event connection tracking (to prevent duplicates on re-create)
+-- Event connection tracking
 local eventConnections = {
 	permissionChanged = nil,
 	playerAdded = nil,
@@ -52,306 +82,150 @@ local eventConnections = {
 -- CONFIGURATION
 -- ============================================================================
 local CONFIG = {
-	MENU_WIDTH = 420,
-	MENU_HEIGHT = 500,
-	ROW_HEIGHT = 72,
-	TOGGLE_WIDTH = 40,
-	TOGGLE_HEIGHT = 20,
+	-- Scene UI name (in DoneScreens folder)
+	SCENE_NAME = "ManageMenu",
+
+	-- Grid positioning (24 columns x 48 rows)
+	GRID = {
+		colSpan = 11,       -- Width in grid columns
+		rowSpan = 32,       -- Height in grid rows
+		topOffset = 6,      -- Offset from top in rows
+	},
 }
 
 -- Toggle colors
 local TOGGLE_COLORS = {
-	hide = Color3.fromRGB(239, 68, 68),     -- Red
-	restrict = Color3.fromRGB(251, 191, 36), -- Yellow/Orange
-	build = Color3.fromRGB(34, 197, 94),     -- Green
-	off = Color3.fromRGB(60, 60, 75),        -- Gray
+	hide = Color3.fromRGB(239, 68, 68),
+	restrict = Color3.fromRGB(251, 191, 36),
+	build = Color3.fromRGB(34, 197, 94),
+	off = Color3.fromRGB(60, 60, 75),
 }
 
 -- ============================================================================
--- CREATE
+-- TOGGLE HELPERS (for scene UI toggles)
 -- ============================================================================
-function ManageMenu.create(uiState)
-	UIState = uiState
-	local Colors = UIState.Colors
-	local ui = UIState.ui
+local function setToggleState(toggle, isOn, onColor)
+	if not toggle then return end
 
-	-- Wait for remotes
-	Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
-	if Remotes then
-		GetPlotPermissions = Remotes:FindFirstChild("GetPlotPermissions")
-		SetPlotPermission = Remotes:FindFirstChild("SetPlotPermission")
-		GetOnlinePlayers = Remotes:FindFirstChild("GetOnlinePlayers")
-		PermissionChanged = Remotes:FindFirstChild("PermissionChanged")
+	local knob = toggle:FindFirstChild("Knob")
+	local targetColor = isOn and onColor or TOGGLE_COLORS.off
+	local targetPos = isOn
+		and UDim2.new(0.50, 0, 0.5, 0)
+		or UDim2.new(0.05, 0, 0.5, 0)
 
-		-- Listen for permission changes from server (disconnect existing to prevent duplicates)
-		if PermissionChanged then
-			if eventConnections.permissionChanged then
-				eventConnections.permissionChanged:Disconnect()
-			end
-			eventConnections.permissionChanged = PermissionChanged.OnClientEvent:Connect(function(plotOwnerId, targetUserId, permissions)
-				-- Update local cache if this affects us
-				if plotOwnerId == LocalPlayer.UserId then
-					permissionCache[tostring(targetUserId)] = permissions
-					-- Update toggle states directly if menu is open (no full refresh!)
-					if UIState.state.manageMenuOpen then
-						ManageMenu.updatePlayerToggles(targetUserId, permissions)
-					end
-				end
-			end)
-		end
-	end
-
-	-- Listen for player changes - invalidate cache and refresh if menu open
-	-- Disconnect existing connections to prevent duplicates on re-create
-	if eventConnections.playerAdded then
-		eventConnections.playerAdded:Disconnect()
-	end
-	eventConnections.playerAdded = Players.PlayerAdded:Connect(function()
-		-- Invalidate cache so next refresh fetches fresh data
-		onlinePlayersCache = nil
-		onlinePlayersCacheTime = 0
-		if UIState.state.manageMenuOpen then
-			ManageMenu.refreshPlayerList()
-		end
-	end)
-
-	if eventConnections.playerRemoving then
-		eventConnections.playerRemoving:Disconnect()
-	end
-	eventConnections.playerRemoving = Players.PlayerRemoving:Connect(function()
-		-- Invalidate cache so next refresh fetches fresh data
-		onlinePlayersCache = nil
-		onlinePlayersCacheTime = 0
-		if UIState.state.manageMenuOpen then
-			task.wait(0.1) -- Small delay for player to actually leave
-			ManageMenu.refreshPlayerList()
-		end
-	end)
-
-	-- Main popup frame
-	local menu = Instance.new("Frame")
-	menu.Name = "ManageMenu"
-	menu.Size = UDim2.new(0, CONFIG.MENU_WIDTH, 0, CONFIG.MENU_HEIGHT)
-	menu.Position = UDim2.new(0.5, 0, 0.5, 0)
-	menu.AnchorPoint = Vector2.new(0.5, 0.5)
-	menu.BackgroundColor3 = Colors.Background
-	menu.BackgroundTransparency = 0.05
-	menu.Visible = false
-	menu.Parent = ui.screenGui
-
-	UIFramework.addCorner(menu, 14)
-	UIFramework.addStroke(menu, Colors.SlotBorder, 2)
-
-	ui.manageMenu = menu
-	UIFramework.registerComponent("ManageMenu", menu)
-
-	-- Header
-	local header = Instance.new("Frame")
-	header.Name = "Header"
-	header.Size = UDim2.new(1, -24, 0, 50)
-	header.Position = UDim2.new(0, 12, 0, 12)
-	header.BackgroundTransparency = 1
-	header.Parent = menu
-
-	local title = UI.createLabel({
-		name = "Title",
-		text = "Manage Players",
-		size = UDim2.new(0.6, 0, 0, 24),
-		color = Colors.TextPrimary,
-		font = Enum.Font.GothamBold,
-		minSize = 14, maxSize = 20,
-		parent = header,
-	})
-
-	local subtitle = UI.createLabel({
-		name = "Subtitle",
-		text = "Control who can access your plot",
-		size = UDim2.new(0.8, 0, 0, 16),
-		position = UDim2.new(0, 0, 0, 28),
-		color = Colors.TextMuted,
-		font = Enum.Font.Gotham,
-		minSize = 10, maxSize = 12,
-		parent = header,
-	})
-
-	-- Close button
-	local closeBtn = UI.createButton({
-		name = "CloseBtn",
-		size = UDim2.new(0, 32, 0, 32),
-		position = UDim2.new(1, 0, 0, 0),
-		anchor = Vector2.new(1, 0),
-		bgColor = Colors.SlotBg,
-		text = "X",
-		textColor = Colors.TextSecondary,
-		cornerRadius = 6, minSize = 12, maxSize = 16,
-		parent = header,
-	})
-	closeBtn.MouseButton1Click:Connect(function()
-		ManageMenu.close()
-	end)
-
-	-- Toggle labels row
-	local labelsRow = Instance.new("Frame")
-	labelsRow.Name = "LabelsRow"
-	labelsRow.Size = UDim2.new(1, -24, 0, 20)
-	labelsRow.Position = UDim2.new(0, 12, 0, 62)
-	labelsRow.BackgroundTransparency = 1
-	labelsRow.Parent = menu
-
-	-- Right-aligned toggle labels
-	local toggleLabels = { "Hide", "Restrict", "Build" }
-	local toggleColors = { Colors.TextSecondary, TOGGLE_COLORS.restrict, TOGGLE_COLORS.build }
-	for i, labelText in ipairs(toggleLabels) do
-		local label = Instance.new("TextLabel")
-		label.Name = labelText .. "Label"
-		label.Size = UDim2.new(0, 50, 1, 0)
-		label.Position = UDim2.new(1, -170 + (i - 1) * 55, 0, 0)
-		label.BackgroundTransparency = 1
-		label.Text = labelText
-		label.TextColor3 = toggleColors[i]
-		label.TextSize = 10
-		label.Font = Enum.Font.GothamBold
-		label.TextXAlignment = Enum.TextXAlignment.Center
-		label.Parent = labelsRow
-	end
-
-	-- Player list scroll frame
-	local playerList = Instance.new("ScrollingFrame")
-	playerList.Name = "PlayerList"
-	playerList.Size = UDim2.new(1, -24, 1, -100)
-	playerList.Position = UDim2.new(0, 12, 0, 85)
-	playerList.BackgroundColor3 = Colors.Panel
-	playerList.BackgroundTransparency = 0.5
-	playerList.BorderSizePixel = 0
-	playerList.ScrollBarThickness = 4
-	playerList.ScrollBarImageColor3 = Colors.SlotBorder
-	playerList.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	playerList.Parent = menu
-
-	UIFramework.addCorner(playerList, 8)
-	ui.managePlayerList = playerList
-
-	local listLayout = Instance.new("UIListLayout")
-	listLayout.Padding = UDim.new(0, 6)
-	listLayout.Parent = playerList
-
-	local listPadding = Instance.new("UIPadding")
-	listPadding.PaddingTop = UDim.new(0, 8)
-	listPadding.PaddingBottom = UDim.new(0, 8)
-	listPadding.PaddingLeft = UDim.new(0, 8)
-	listPadding.PaddingRight = UDim.new(0, 8)
-	listPadding.Parent = playerList
-
-	-- Prepare popup animations
-	UIFramework.preparePopup(menu)
-
-	-- Register with MenuManager
-	MenuManager.registerMenu({
-		id = "manageMenu",
-		frame = menu,
-		layer = MenuManager.Layer.FLOATING_POPUP,
-		onOpen = function()
-			UIState.state.manageMenuOpen = true
-			ManageMenu.refreshPlayerList()
-		end,
-		onClose = function()
-			UIState.state.manageMenuOpen = false
-		end,
-	})
-
-	-- Use MenuManager API for proper coordination with other menus
-	local api = MenuManager.createAPI("manageMenu")
-	ManageMenu.open = api.open
-	ManageMenu.close = api.close
-	ManageMenu.toggle = api.toggle
-	ManageMenu.isOpen = api.isOpen
-end
-
--- ============================================================================
--- CREATE TOGGLE SWITCH
--- ============================================================================
-function ManageMenu.createToggle(parent, permType, initialState, onToggle)
-	local Colors = UIState.Colors
-	local onColor = TOGGLE_COLORS[permType] or TOGGLE_COLORS.build
-
-	-- Container
-	local toggle = Instance.new("Frame")
-	toggle.Name = permType .. "Toggle"
-	toggle.Size = UDim2.new(0, CONFIG.TOGGLE_WIDTH, 0, CONFIG.TOGGLE_HEIGHT)
-	toggle.BackgroundColor3 = initialState and onColor or TOGGLE_COLORS.off
-	toggle.Parent = parent
-
-	UIFramework.addCorner(toggle, CONFIG.TOGGLE_HEIGHT / 2)
-
-	-- Knob
-	local knob = Instance.new("Frame")
-	knob.Name = "Knob"
-	knob.Size = UDim2.new(0, CONFIG.TOGGLE_HEIGHT - 4, 0, CONFIG.TOGGLE_HEIGHT - 4)
-	knob.Position = initialState
-		and UDim2.new(1, -(CONFIG.TOGGLE_HEIGHT - 2), 0.5, 0)
-		or UDim2.new(0, 2, 0.5, 0)
-	knob.AnchorPoint = Vector2.new(0, 0.5)
-	knob.BackgroundColor3 = Color3.new(1, 1, 1)
-	knob.Parent = toggle
-
-	UIFramework.addCorner(knob, (CONFIG.TOGGLE_HEIGHT - 4) / 2)
-
-	-- Click area
-	local clickArea = Instance.new("TextButton")
-	clickArea.Name = "ClickArea"
-	clickArea.Size = UDim2.new(1, 0, 1, 0)
-	clickArea.BackgroundTransparency = 1
-	clickArea.Text = ""
-	clickArea.Parent = toggle
-
-	-- State tracking
-	local state = initialState
-
-	-- Update function
-	local function updateVisual(newState)
-		state = newState
-		local targetColor = newState and onColor or TOGGLE_COLORS.off
-		local targetPos = newState
-			and UDim2.new(1, -(CONFIG.TOGGLE_HEIGHT - 2), 0.5, 0)
-			or UDim2.new(0, 2, 0.5, 0)
-
-		UIFramework.smoothTween(toggle, { BackgroundColor3 = targetColor }, 0.15):Play()
+	UIFramework.smoothTween(toggle, { BackgroundColor3 = targetColor }, 0.15):Play()
+	if knob then
 		UIFramework.smoothTween(knob, { Position = targetPos }, 0.15):Play()
 	end
+end
+
+local function wireToggle(toggle, permType, userId, toggleRefs)
+	local onColor = TOGGLE_COLORS[permType] or TOGGLE_COLORS.build
+	local clickArea = toggle:FindFirstChild("ClickArea")
+	if not clickArea then return end
+
+	-- Track state via attribute
+	toggle:SetAttribute("IsOn", false)
 
 	clickArea.MouseButton1Click:Connect(function()
-		local newState = not state
-		updateVisual(newState)
-		if onToggle then
-			onToggle(newState)
-		end
+		local newState = not toggle:GetAttribute("IsOn")
+		toggle:SetAttribute("IsOn", newState)
+		setToggleState(toggle, newState, onColor)
+		ManageMenu.handleToggleChange(userId, permType, newState, toggleRefs)
 	end)
 
 	return {
-		frame = toggle,
-		setState = updateVisual,
-		getState = function() return state end,
+		setState = function(isOn)
+			toggle:SetAttribute("IsOn", isOn)
+			setToggleState(toggle, isOn, onColor)
+		end,
+		getState = function()
+			return toggle:GetAttribute("IsOn") or false
+		end,
 	}
 end
 
 -- ============================================================================
--- REFRESH PLAYER LIST
+-- WIRE UI ELEMENTS
+-- ============================================================================
+local function wireUIElements()
+	if not state.frame then return end
+
+	-- Wire close button
+	local closeButton = SceneUI.findByPath(state.frame, "Header.CloseButton")
+	if closeButton then
+		connections.closeClick = closeButton.MouseButton1Click:Connect(function()
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playButtonClick()
+			end
+			ManageMenu.close()
+		end)
+
+		connections.closeEnter = closeButton.MouseEnter:Connect(function()
+			UIFramework.smoothTween(closeButton, { ImageTransparency = 0.3 }, 0.15):Play()
+		end)
+		connections.closeLeave = closeButton.MouseLeave:Connect(function()
+			UIFramework.smoothTween(closeButton, { ImageTransparency = 0 }, 0.15):Play()
+		end)
+	end
+
+	-- Get player list reference
+	state.playerList = state.frame:FindFirstChild("PlayerList", true)
+end
+
+-- ============================================================================
+-- APPLY FRAMEWORK STYLING
+-- ============================================================================
+local function applyFrameworkStyling()
+	if not state.frame then return end
+
+	local position, size = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+	state.frame.Position = position
+	state.frame.Size = size
+	state.frame.AnchorPoint = Vector2.new(0.5, 0)
+end
+
+-- ============================================================================
+-- UPDATE LAYOUT (Responsive)
+-- ============================================================================
+local function updateLayout()
+	if not state.frame then return end
+
+	local position, size = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+	state.frame.Position = position
+	state.frame.Size = size
+end
+
+-- ============================================================================
+-- REFRESH PLAYER LIST (Uses template from scene UI)
 -- ============================================================================
 function ManageMenu.refreshPlayerList()
-	local ui = UIState.ui
+	if not state.playerList then return end
+
 	local Colors = UIState.Colors
 
-	if not ui.managePlayerList then return end
+	-- Get the template
+	local template = state.playerList:FindFirstChild("Player_Template")
+	if not template then
+		warn("[ManageMenu] Player_Template not found in scene UI")
+		return
+	end
 
-	-- Clear player rows only (preserve UIListLayout, UIPadding, etc.)
+	-- Clear existing player rows (not template)
 	playerToggles = {}
-	for _, child in ipairs(ui.managePlayerList:GetChildren()) do
-		if child:IsA("Frame") and child.Name:find("Player") then
+	for _, child in ipairs(state.playerList:GetChildren()) do
+		if child:IsA("Frame") and child.Name:find("Player_") and child.Name ~= "Player_Template" then
 			child:Destroy()
 		end
 	end
 
-	-- Fetch online players from server (with caching)
+	-- Hide empty message initially
+	local emptyMessage = state.playerList:FindFirstChild("EmptyMessage")
+	if emptyMessage then
+		emptyMessage.Visible = false
+	end
+
+	-- Fetch online players
 	if not GetOnlinePlayers then
 		warn("[ManageMenu] GetOnlinePlayers remote not found")
 		return
@@ -360,11 +234,9 @@ function ManageMenu.refreshPlayerList()
 	local now = os.time()
 	local players
 
-	-- Use cache if available and fresh
 	if onlinePlayersCache and (now - onlinePlayersCacheTime) < PLAYER_CACHE_DURATION then
 		players = onlinePlayersCache
 	else
-		-- Fetch from server and update cache
 		players = GetOnlinePlayers:InvokeServer()
 		if players then
 			onlinePlayersCache = players
@@ -377,158 +249,109 @@ function ManageMenu.refreshPlayerList()
 		return
 	end
 
-	-- Fetch current permissions
+	-- Fetch permissions
 	if GetPlotPermissions then
 		permissionCache = GetPlotPermissions:InvokeServer() or {}
 	end
 
-	-- Show "No other players" message if alone
+	-- Show empty message if alone
 	if #players == 0 then
-		local emptyLabel = Instance.new("TextLabel")
-		emptyLabel.Name = "EmptyMessage"
-		emptyLabel.Size = UDim2.new(1, 0, 0, 60)
-		emptyLabel.BackgroundTransparency = 1
-		emptyLabel.Text = "No other players in game"
-		emptyLabel.TextColor3 = Colors.TextMuted
-		emptyLabel.TextSize = 14
-		emptyLabel.Font = Enum.Font.Gotham
-		emptyLabel.Parent = ui.managePlayerList
+		if emptyMessage then
+			emptyMessage.Visible = true
+		end
 		return
 	end
 
-	-- Create player rows
+	-- Create player rows from template
 	for i, playerData in ipairs(players) do
-		ManageMenu.createPlayerRow(playerData, i)
-	end
-end
+		local perms = permissionCache[tostring(playerData.userId)] or { hide = false, restrict = false, build = false }
 
--- ============================================================================
--- CREATE PLAYER ROW
--- ============================================================================
-function ManageMenu.createPlayerRow(playerData, index)
-	local ui = UIState.ui
-	local Colors = UIState.Colors
+		-- Clone template
+		local row = template:Clone()
+		row.Name = "Player_" .. playerData.userId
+		row.LayoutOrder = i
+		row.Visible = true
+		row.Parent = state.playerList
 
-	-- Get permissions for this player
-	local perms = permissionCache[tostring(playerData.userId)] or { hide = false, restrict = false, build = false }
-
-	local row = Instance.new("Frame")
-	row.Name = "Player_" .. playerData.userId
-	row.Size = UDim2.new(1, 0, 0, CONFIG.ROW_HEIGHT)
-	row.BackgroundColor3 = Colors.SlotBg
-	row.LayoutOrder = index
-	row.Parent = ui.managePlayerList
-
-	UIFramework.addCorner(row, 8)
-
-	-- Avatar thumbnail
-	local avatarFrame = Instance.new("Frame")
-	avatarFrame.Name = "Avatar"
-	avatarFrame.Size = UDim2.new(0, 50, 0, 50)
-	avatarFrame.Position = UDim2.new(0, 10, 0.5, 0)
-	avatarFrame.AnchorPoint = Vector2.new(0, 0.5)
-	avatarFrame.BackgroundColor3 = Colors.Panel
-	avatarFrame.Parent = row
-	UIFramework.addCorner(avatarFrame, 25)
-
-	-- Load avatar image
-	local avatarImage = Instance.new("ImageLabel")
-	avatarImage.Name = "Image"
-	avatarImage.Size = UDim2.new(1, 0, 1, 0)
-	avatarImage.BackgroundTransparency = 1
-	avatarImage.Image = Players:GetUserThumbnailAsync(
-		playerData.userId,
-		Enum.ThumbnailType.HeadShot,
-		Enum.ThumbnailSize.Size100x100
-	)
-	avatarImage.Parent = avatarFrame
-	UIFramework.addCorner(avatarImage, 25)
-
-	-- Display name
-	local displayName = UI.createLabel({
-		name = "DisplayName",
-		text = playerData.displayName,
-		size = UDim2.new(0, 140, 0, 22),
-		position = UDim2.new(0, 68, 0, 14),
-		color = Colors.TextPrimary,
-		font = Enum.Font.GothamBold,
-		minSize = 12, maxSize = 14,
-		parent = row,
-	})
-
-	-- Username
-	local username = UI.createLabel({
-		name = "Username",
-		text = "@" .. playerData.username,
-		size = UDim2.new(0, 140, 0, 18),
-		position = UDim2.new(0, 68, 0, 38),
-		color = Colors.TextMuted,
-		font = Enum.Font.Gotham,
-		minSize = 10, maxSize = 12,
-		parent = row,
-	})
-
-	-- Toggle container (right side)
-	local toggleContainer = Instance.new("Frame")
-	toggleContainer.Name = "Toggles"
-	toggleContainer.Size = UDim2.new(0, 160, 0, CONFIG.TOGGLE_HEIGHT)
-	toggleContainer.Position = UDim2.new(1, -10, 0.5, 0)
-	toggleContainer.AnchorPoint = Vector2.new(1, 0.5)
-	toggleContainer.BackgroundTransparency = 1
-	toggleContainer.Parent = row
-
-	-- Store toggle references for this player
-	local toggleRefs = {}
-	playerToggles[playerData.userId] = toggleRefs
-
-	-- Create the three toggles
-	local toggleTypes = { "hide", "restrict", "build" }
-	for i, permType in ipairs(toggleTypes) do
-		local toggle = ManageMenu.createToggle(
-			toggleContainer,
-			permType,
-			perms[permType] or false,
-			function(newState)
-				ManageMenu.handleToggleChange(playerData.userId, permType, newState, toggleRefs)
+		-- Update avatar
+		local avatarFrame = row:FindFirstChild("Avatar")
+		if avatarFrame then
+			local avatarImage = avatarFrame:FindFirstChild("Image")
+			if avatarImage then
+				task.spawn(function()
+					local success, image = pcall(function()
+						return Players:GetUserThumbnailAsync(
+							playerData.userId,
+							Enum.ThumbnailType.HeadShot,
+							Enum.ThumbnailSize.Size100x100
+						)
+					end)
+					if success and image then
+						avatarImage.Image = image
+					end
+				end)
 			end
-		)
-		toggle.frame.Position = UDim2.new(0, (i - 1) * 55, 0.5, 0)
-		toggle.frame.AnchorPoint = Vector2.new(0, 0.5)
-		toggleRefs[permType] = toggle
-	end
+		end
 
-	return row
+		-- Update display name
+		local displayName = row:FindFirstChild("DisplayName")
+		if displayName then
+			displayName.Text = playerData.displayName
+		end
+
+		-- Update username
+		local username = row:FindFirstChild("Username")
+		if username then
+			username.Text = "@" .. playerData.username
+		end
+
+		-- Wire toggles
+		local toggleContainer = row:FindFirstChild("Toggles")
+		if toggleContainer then
+			local toggleRefs = {}
+			playerToggles[playerData.userId] = toggleRefs
+
+			local toggleTypes = { "hide", "restrict", "build" }
+			for _, permType in ipairs(toggleTypes) do
+				local toggle = toggleContainer:FindFirstChild(permType .. "Toggle")
+				if toggle then
+					local ref = wireToggle(toggle, permType, playerData.userId, toggleRefs)
+					if ref then
+						toggleRefs[permType] = ref
+						-- Set initial state
+						ref.setState(perms[permType] or false)
+					end
+				end
+			end
+		end
+	end
 end
 
 -- ============================================================================
--- HANDLE TOGGLE CHANGE (with mutual exclusivity)
+-- HANDLE TOGGLE CHANGE
 -- ============================================================================
 function ManageMenu.handleToggleChange(targetUserId, permType, newState, toggleRefs)
 	-- Restrict and Build are mutually exclusive
 	if newState then
 		if permType == "restrict" and toggleRefs.build and toggleRefs.build.getState() then
-			-- Turning ON restrict -> turn OFF build
 			toggleRefs.build.setState(false)
 			ManageMenu.setPermission(targetUserId, "build", false)
 		elseif permType == "build" and toggleRefs.restrict and toggleRefs.restrict.getState() then
-			-- Turning ON build -> turn OFF restrict
 			toggleRefs.restrict.setState(false)
 			ManageMenu.setPermission(targetUserId, "restrict", false)
 		end
 	end
 
-	-- Set the actual permission
 	ManageMenu.setPermission(targetUserId, permType, newState)
 end
 
 -- ============================================================================
--- UPDATE PLAYER TOGGLES (without full refresh)
+-- UPDATE PLAYER TOGGLES
 -- ============================================================================
 function ManageMenu.updatePlayerToggles(targetUserId, permissions)
 	local toggleRefs = playerToggles[targetUserId]
 	if not toggleRefs then return end
 
-	-- Update each toggle state
 	if toggleRefs.hide then
 		toggleRefs.hide.setState(permissions.hide or false)
 	end
@@ -549,30 +372,297 @@ function ManageMenu.setPermission(targetUserId, permType, value)
 		return
 	end
 
-	-- Optimistically update local cache
 	local key = tostring(targetUserId)
 	if not permissionCache[key] then
 		permissionCache[key] = { hide = false, restrict = false, build = false }
 	end
 	permissionCache[key][permType] = value
 
-	-- Send to server
 	task.spawn(function()
 		local success, err = SetPlotPermission:InvokeServer(targetUserId, permType, value)
 		if not success then
-			-- Revert on failure
 			permissionCache[key][permType] = not value
 			Toast.error("Failed to update", 2)
 			warn("[ManageMenu] Failed to set permission:", err)
-			-- Refresh UI to show correct state
 			ManageMenu.refreshPlayerList()
 		else
-			-- Show feedback
 			local action = value and "enabled" or "disabled"
 			local permName = permType:sub(1, 1):upper() .. permType:sub(2)
 			Toast.success(permName .. " " .. action, 1.5)
 		end
 	end)
+end
+
+-- ============================================================================
+-- CREATE
+-- ============================================================================
+function ManageMenu.create(uiState)
+	UIState = uiState
+	local ui = UIState.ui
+
+	-- Wait for remotes
+	Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+	if Remotes then
+		GetPlotPermissions = Remotes:FindFirstChild("GetPlotPermissions")
+		SetPlotPermission = Remotes:FindFirstChild("SetPlotPermission")
+		GetOnlinePlayers = Remotes:FindFirstChild("GetOnlinePlayers")
+		PermissionChanged = Remotes:FindFirstChild("PermissionChanged")
+
+		if PermissionChanged then
+			if eventConnections.permissionChanged then
+				eventConnections.permissionChanged:Disconnect()
+			end
+			eventConnections.permissionChanged = PermissionChanged.OnClientEvent:Connect(function(plotOwnerId, targetUserId, permissions)
+				if plotOwnerId == LocalPlayer.UserId then
+					permissionCache[tostring(targetUserId)] = permissions
+					if UIState.state.manageMenuOpen then
+						ManageMenu.updatePlayerToggles(targetUserId, permissions)
+					end
+				end
+			end)
+		end
+	end
+
+	-- Listen for player changes
+	if eventConnections.playerAdded then
+		eventConnections.playerAdded:Disconnect()
+	end
+	eventConnections.playerAdded = Players.PlayerAdded:Connect(function()
+		onlinePlayersCache = nil
+		onlinePlayersCacheTime = 0
+		if UIState.state.manageMenuOpen then
+			ManageMenu.refreshPlayerList()
+		end
+	end)
+
+	if eventConnections.playerRemoving then
+		eventConnections.playerRemoving:Disconnect()
+	end
+	eventConnections.playerRemoving = Players.PlayerRemoving:Connect(function()
+		onlinePlayersCache = nil
+		onlinePlayersCacheTime = 0
+		if UIState.state.manageMenuOpen then
+			task.wait(0.1)
+			ManageMenu.refreshPlayerList()
+		end
+	end)
+
+	-- Check if scene UI exists
+	if not SceneUI.exists(CONFIG.SCENE_NAME) then
+		warn("[ManageMenu] Scene UI '" .. CONFIG.SCENE_NAME .. "' not found in DoneScreens folder")
+		warn("[ManageMenu] Falling back to programmatic mode")
+		ManageMenu._createProgrammatic(uiState)
+		return
+	end
+
+	-- Clone the scene UI
+	state.frame = SceneUI.cloneAndHideOriginal(CONFIG.SCENE_NAME, ui.screenGui)
+	if not state.frame then
+		warn("[ManageMenu] Failed to clone ManageMenu")
+		return
+	end
+
+	-- Create focus mode
+	state.focusMode = UIFramework.createFocusMode(state.frame, ui.screenGui)
+
+	-- Store reference
+	ui.manageMenu = state.frame
+	UIFramework.registerComponent("ManageMenu", state.frame)
+
+	-- Apply framework styling
+	applyFrameworkStyling()
+
+	-- Wire up UI elements
+	wireUIElements()
+
+	-- Prepare popup animations
+	UIFramework.preparePopup(state.frame)
+
+	-- Listen for viewport changes
+	UIFramework.onViewportChanged("ManageMenu", function()
+		updateLayout()
+	end)
+
+	-- Register with MenuManager
+	MenuManager.registerMenu({
+		id = "manageMenu",
+		frame = state.frame,
+		layer = MenuManager.Layer.FLOATING_POPUP,
+		onOpen = function()
+			UIState.state.manageMenuOpen = true
+
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupOpen()
+			end
+
+			if state.focusMode then
+				state.focusMode.show()
+			end
+
+			ManageMenu.refreshPlayerList()
+		end,
+		onClose = function()
+			UIState.state.manageMenuOpen = false
+
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupClose()
+			end
+
+			if state.focusMode then
+				state.focusMode.hide()
+			end
+		end,
+	})
+
+	local api = MenuManager.createAPI("manageMenu")
+	ManageMenu.open = api.open
+	ManageMenu.close = api.close
+	ManageMenu.toggle = api.toggle
+	ManageMenu.isOpen = api.isOpen
+
+	print("[ManageMenu] Initialized with scene UI and framework integration")
+end
+
+-- ============================================================================
+-- PROGRAMMATIC FALLBACK
+-- ============================================================================
+function ManageMenu._createProgrammatic(uiState)
+	local Colors = uiState.Colors
+	local ui = uiState.ui
+
+	local position, size = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+
+	-- Create main menu frame with styled background
+	local menu = Instance.new("Frame")
+	menu.Name = "ManageMenu"
+	menu.Size = size
+	menu.Position = position
+	menu.AnchorPoint = Vector2.new(0.5, 0)
+	menu.BackgroundColor3 = Styling.Colors.ContainerBg
+	menu.BackgroundTransparency = 0.15
+	menu.Visible = false
+	menu.Parent = ui.screenGui
+
+	Styling.addStroke(menu, Styling.Colors.StrokeBlack, 4)
+
+	ui.manageMenu = menu
+	state.frame = menu
+	UIFramework.registerComponent("ManageMenu", menu)
+
+	state.focusMode = UIFramework.createFocusMode(menu, ui.screenGui)
+
+	-- Header with gradient (using Styling)
+	local headerParts = Styling.createHeader(menu, "Manage Players", {
+		height = 0.12,
+		gradient = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 100, 200)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 60, 140)),
+		}),
+		onClose = function() ManageMenu.close() end,
+	})
+
+	-- Label row with styled text
+	local labelsRow = Instance.new("Frame")
+	labelsRow.Name = "LabelsRow"
+	labelsRow.Size = UDim2.new(1, -24, 0, 24)
+	labelsRow.Position = UDim2.new(0, 12, 0.12, 8)
+	labelsRow.BackgroundTransparency = 1
+	labelsRow.Parent = menu
+
+	local toggleLabels = { "Hide", "Restrict", "Build" }
+	local toggleStrokeColors = {
+		Color3.fromRGB(239, 68, 68),  -- Red
+		Color3.fromRGB(251, 191, 36), -- Yellow
+		Color3.fromRGB(34, 197, 94),  -- Green
+	}
+	for i, labelText in ipairs(toggleLabels) do
+		local label = Styling.createStyledText({
+			name = labelText .. "Label",
+			text = labelText,
+			size = UDim2.new(0, 50, 1, 0),
+			position = UDim2.new(1, -170 + (i - 1) * 55, 0, 0),
+			color = Styling.Colors.TextWhite,
+			strokeColor = toggleStrokeColors[i],
+			strokeThickness = 2,
+			font = Enum.Font.GothamBold,
+			xAlign = Enum.TextXAlignment.Center,
+			minTextSize = 9,
+			maxTextSize = 12,
+			parent = labelsRow,
+		})
+	end
+
+	-- Player list using Styling
+	local scrollData = Styling.createScrollContainer({
+		name = "PlayerList",
+		size = UDim2.new(1, -24, 0.75, 0),
+		position = UDim2.new(0, 12, 0.12, 36),
+		transparency = 0.6,
+		cornerRadius = 8,
+		padding = 6,
+		innerPadding = 8,
+		parent = menu,
+	})
+	state.playerList = scrollData.frame
+
+	UIFramework.onViewportChanged("ManageMenu", function()
+		local newPos, newSize = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+		menu.Position = newPos
+		menu.Size = newSize
+	end)
+
+	UIFramework.preparePopup(menu)
+
+	MenuManager.registerMenu({
+		id = "manageMenu",
+		frame = menu,
+		layer = MenuManager.Layer.FLOATING_POPUP,
+		onOpen = function()
+			UIState.state.manageMenuOpen = true
+			if state.focusMode then
+				state.focusMode.show()
+			end
+			ManageMenu.refreshPlayerList()
+		end,
+		onClose = function()
+			UIState.state.manageMenuOpen = false
+			if state.focusMode then
+				state.focusMode.hide()
+			end
+		end,
+	})
+
+	local api = MenuManager.createAPI("manageMenu")
+	ManageMenu.open = api.open
+	ManageMenu.close = api.close
+	ManageMenu.toggle = api.toggle
+	ManageMenu.isOpen = api.isOpen
+end
+
+-- ============================================================================
+-- CLEANUP
+-- ============================================================================
+function ManageMenu.cleanup()
+	for name, conn in pairs(connections) do
+		if conn and typeof(conn) == "RBXScriptConnection" then
+			conn:Disconnect()
+		end
+	end
+	connections = {}
+
+	for name, conn in pairs(eventConnections) do
+		if conn and typeof(conn) == "RBXScriptConnection" then
+			conn:Disconnect()
+		end
+	end
+	eventConnections = {}
+
+	UIFramework.offViewportChanged("ManageMenu")
+
+	if state.focusMode then
+		state.focusMode.destroy()
+		state.focusMode = nil
+	end
 end
 
 return ManageMenu

@@ -29,7 +29,6 @@ PopupManager._menuManager = nil
 -- ============================================================================
 
 local screenGui = nil
-local dimOverlay = nil
 local popupStack = {}  -- Stack of open popups (for nested popups)
 local isInitialized = false
 local escapeConnection = nil
@@ -39,47 +38,17 @@ local escapeConnection = nil
 -- ============================================================================
 
 -- Initialize the popup manager
--- @param gui: The ScreenGui to use for the dim overlay
+-- @param gui: The ScreenGui to use
+-- NOTE: Dim overlay is now handled by UIFramework.createFocusMode (shared overlay)
+-- Each menu creates its own focusMode API that shares the same overlay
 function PopupManager.initialize(gui)
 	if isInitialized then return end
 
 	screenGui = gui
 
-	-- Create dim overlay
-	dimOverlay = Instance.new("Frame")
-	dimOverlay.Name = "PopupDimOverlay"
-	dimOverlay.Size = UDim2.new(1, 0, 1, 0)
-	dimOverlay.Position = UDim2.new(0, 0, 0, 0)
-	dimOverlay.BackgroundColor3 = Color3.new(0, 0, 0)
-	dimOverlay.BackgroundTransparency = 1
-	dimOverlay.BorderSizePixel = 0
-	dimOverlay.ZIndex = 90  -- High ZIndex but below popups
-	dimOverlay.Visible = false
-	dimOverlay.Parent = screenGui
-
-	-- Make overlay block input
-	local blocker = Instance.new("TextButton")
-	blocker.Name = "InputBlocker"
-	blocker.Size = UDim2.new(1, 0, 1, 0)
-	blocker.BackgroundTransparency = 1
-	blocker.Text = ""
-	blocker.AutoButtonColor = false
-	blocker.Parent = dimOverlay
-
-	-- Clicking overlay closes top popup (optional behavior)
-	blocker.MouseButton1Click:Connect(function()
-		if #popupStack > 0 then
-			local topPopup = popupStack[#popupStack]
-			if topPopup.closeOnOverlayClick then
-				PopupManager.hidePopup(topPopup.frame)
-			end
-		end
-	end)
-
-	-- Connect to MenuManager's dim overlay system
-	if PopupManager._menuManager then
-		PopupManager._menuManager.setDimOverlay(dimOverlay)
-	end
+	-- NOTE: No longer creating PopupDimOverlay here
+	-- All menus use UIFramework.createFocusMode() which shares a single overlay
+	-- This prevents duplicate overlays
 
 	-- Setup ESC key to close popups
 	escapeConnection = UserInputService.InputBegan:Connect(function(input, gameProcessed)
@@ -99,37 +68,10 @@ function PopupManager.initialize(gui)
 end
 
 -- ============================================================================
--- DIM OVERLAY
+-- DIM OVERLAY (Handled by UIFramework.createFocusMode - shared overlay)
 -- ============================================================================
-
--- Show the dim overlay
-local function showOverlay()
-	if not dimOverlay then return end
-
-	dimOverlay.Visible = true
-
-	local tween = TweenService:Create(dimOverlay,
-		TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-		{ BackgroundTransparency = 0.5 }
-	)
-	tween:Play()
-end
-
--- Hide the dim overlay
-local function hideOverlay()
-	if not dimOverlay then return end
-
-	local tween = TweenService:Create(dimOverlay,
-		TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-		{ BackgroundTransparency = 1 }
-	)
-	tween:Play()
-	tween.Completed:Once(function()
-		if #popupStack == 0 then
-			dimOverlay.Visible = false
-		end
-	end)
-end
+-- NOTE: Dim overlay is now managed by each menu via UIFramework.createFocusMode()
+-- which shares a single overlay instance. No overlay code needed here.
 
 -- ============================================================================
 -- POPUP MANAGEMENT
@@ -165,10 +107,7 @@ function PopupManager.showPopup(frame, options)
 		onClose = options.onClose,
 	})
 
-	-- Show overlay if this is the first popup
-	if #popupStack == 1 then
-		showOverlay()
-	end
+	-- NOTE: Overlay is handled by each menu's focusMode (shared)
 
 	-- Play sound
 	if options.playSound ~= false and PopupManager._soundManager then
@@ -235,10 +174,7 @@ function PopupManager.hidePopup(frame)
 		end
 	end
 
-	-- Hide overlay if no more popups
-	if #popupStack == 0 then
-		hideOverlay()
-	end
+	-- NOTE: Overlay is handled by each menu's focusMode (shared)
 end
 
 -- Hide all popups
@@ -292,11 +228,6 @@ function PopupManager.cleanup()
 	if escapeConnection then
 		escapeConnection:Disconnect()
 		escapeConnection = nil
-	end
-
-	if dimOverlay then
-		dimOverlay:Destroy()
-		dimOverlay = nil
 	end
 
 	popupStack = {}

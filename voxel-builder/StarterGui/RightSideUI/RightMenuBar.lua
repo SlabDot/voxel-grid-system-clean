@@ -18,6 +18,12 @@ local UIState = nil
 -- Callbacks (set by init.lua)
 RightMenuBar.onSaveClick = nil
 RightMenuBar.onManageClick = nil
+RightMenuBar.onLoyaltyClick = nil
+RightMenuBar.onStoreClick = nil
+RightMenuBar.onSpinsClick = nil
+RightMenuBar.onSettingsClick = nil
+RightMenuBar.onSabotageClick = nil
+RightMenuBar.onAssetsClick = nil
 
 -- ============================================================================
 -- CONFIGURATION
@@ -31,19 +37,18 @@ local CONFIG = {
 }
 
 -- Button definitions (3x6 grid = 18 buttons)
--- Only first few are active, rest are placeholders
 local BUTTONS = {
 	-- Row 1
 	{ id = "save", text = "S", tooltip = "Save", row = 1, col = 1, active = true },
 	{ id = "manage", text = "M", tooltip = "Manage", row = 1, col = 2, active = true },
-	{ id = "placeholder2", text = "", row = 1, col = 3, active = false },
+	{ id = "loyalty", text = "L", tooltip = "Loyalty", row = 1, col = 3, active = true },
 	-- Row 2
-	{ id = "placeholder3", text = "", row = 2, col = 1, active = false },
-	{ id = "placeholder4", text = "", row = 2, col = 2, active = false },
-	{ id = "placeholder5", text = "", row = 2, col = 3, active = false },
+	{ id = "store", text = "$", tooltip = "Store", row = 2, col = 1, active = true },
+	{ id = "spins", text = "W", tooltip = "Spins", row = 2, col = 2, active = true },
+	{ id = "settings", text = "G", tooltip = "Settings", row = 2, col = 3, active = true },
 	-- Row 3
-	{ id = "placeholder6", text = "", row = 3, col = 1, active = false },
-	{ id = "placeholder7", text = "", row = 3, col = 2, active = false },
+	{ id = "sabotage", text = "X", tooltip = "Sabotage", row = 3, col = 1, active = true },
+	{ id = "assets", text = "A", tooltip = "Assets", row = 3, col = 2, active = true },
 	{ id = "placeholder8", text = "", row = 3, col = 3, active = false },
 	-- Row 4
 	{ id = "placeholder9", text = "", row = 4, col = 1, active = false },
@@ -164,8 +169,19 @@ function RightMenuBar.handleClick(buttonId)
 		RightMenuBar.onSaveClick()
 	elseif buttonId == "manage" and RightMenuBar.onManageClick then
 		RightMenuBar.onManageClick()
+	elseif buttonId == "loyalty" and RightMenuBar.onLoyaltyClick then
+		RightMenuBar.onLoyaltyClick()
+	elseif buttonId == "store" and RightMenuBar.onStoreClick then
+		RightMenuBar.onStoreClick()
+	elseif buttonId == "spins" and RightMenuBar.onSpinsClick then
+		RightMenuBar.onSpinsClick()
+	elseif buttonId == "settings" and RightMenuBar.onSettingsClick then
+		RightMenuBar.onSettingsClick()
+	elseif buttonId == "sabotage" and RightMenuBar.onSabotageClick then
+		RightMenuBar.onSabotageClick()
+	elseif buttonId == "assets" and RightMenuBar.onAssetsClick then
+		RightMenuBar.onAssetsClick()
 	end
-	-- Add other button handlers here as needed
 end
 
 -- ============================================================================
