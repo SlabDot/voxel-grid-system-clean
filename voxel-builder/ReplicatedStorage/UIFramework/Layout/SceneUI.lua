@@ -1,11 +1,11 @@
 --[[
 	SceneUI - Utilities for working with scene-based UI elements
 
-	Handles UI elements placed in a special folder in StarterGui (like "ForAvilip").
+	Handles UI elements placed in a special folder in StarterGui (like "DoneScreens").
 	Provides utilities to find, clone, wire up, and integrate scene UIs with the framework.
 
 	Configuration:
-		SceneUI.CONFIG.FOLDER_NAME = "ForAvilip"  -- Change this to use a different folder
+		SceneUI.CONFIG.FOLDER_NAME = "DoneScreens"  -- Change this to use a different folder
 
 	Usage:
 		local SceneUI = UIFramework.SceneUI
@@ -53,7 +53,7 @@ local SceneUI = {}
 SceneUI.CONFIG = {
 	-- Name of the folder in StarterGui containing scene-based UIs
 	-- Change this to use a different folder name
-	FOLDER_NAME = "ForAvilip",
+	FOLDER_NAME = "DoneScreens",
 
 	-- Common close button names to auto-detect
 	CLOSE_BUTTON_NAMES = {

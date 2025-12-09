@@ -18,39 +18,50 @@ local UIState = nil
 -- Callbacks (set by init.lua)
 RightMenuBar.onSaveClick = nil
 RightMenuBar.onManageClick = nil
+RightMenuBar.onLoyaltyClick = nil
 RightMenuBar.onStoreClick = nil
 RightMenuBar.onSpinsClick = nil
+RightMenuBar.onSettingsClick = nil
 RightMenuBar.onSabotageClick = nil
 RightMenuBar.onAssetsClick = nil
-RightMenuBar.onLoyaltyClick = nil
-RightMenuBar.onSettingsClick = nil
 
 -- ============================================================================
 -- CONFIGURATION
 -- ============================================================================
 local CONFIG = {
-	COLS = 2,
-	ROWS = 4,
+	COLS = 3,
+	ROWS = 6,
 	BUTTON_SIZE = 44,
 	PADDING = 6,
 	CORNER_RADIUS = 10,
 }
 
--- Button definitions (2x4 grid = 8 buttons)
--- All 8 menu buttons are now active
+-- Button definitions (3x6 grid = 18 buttons)
 local BUTTONS = {
-	-- Row 1: Manage & Save (core building features)
-	{ id = "manage", text = "M", tooltip = "Manage", row = 1, col = 1, active = true },
-	{ id = "save", text = "S", tooltip = "Save", row = 1, col = 2, active = true },
-	-- Row 2: Store & Spins (monetization)
+	-- Row 1
+	{ id = "save", text = "S", tooltip = "Save", row = 1, col = 1, active = true },
+	{ id = "manage", text = "M", tooltip = "Manage", row = 1, col = 2, active = true },
+	{ id = "loyalty", text = "L", tooltip = "Loyalty", row = 1, col = 3, active = true },
+	-- Row 2
 	{ id = "store", text = "$", tooltip = "Store", row = 2, col = 1, active = true },
-	{ id = "spins", text = "O", tooltip = "Spins", row = 2, col = 2, active = true },
-	-- Row 3: Sabotage & Assets
-	{ id = "sabotage", text = "!", tooltip = "Sabotage", row = 3, col = 1, active = true },
+	{ id = "spins", text = "W", tooltip = "Spins", row = 2, col = 2, active = true },
+	{ id = "settings", text = "G", tooltip = "Settings", row = 2, col = 3, active = true },
+	-- Row 3
+	{ id = "sabotage", text = "X", tooltip = "Sabotage", row = 3, col = 1, active = true },
 	{ id = "assets", text = "A", tooltip = "Assets", row = 3, col = 2, active = true },
-	-- Row 4: Loyalty & Settings
-	{ id = "loyalty", text = "L", tooltip = "Loyalty", row = 4, col = 1, active = true },
-	{ id = "settings", text = "*", tooltip = "Settings", row = 4, col = 2, active = true },
+	{ id = "placeholder8", text = "", row = 3, col = 3, active = false },
+	-- Row 4
+	{ id = "placeholder9", text = "", row = 4, col = 1, active = false },
+	{ id = "placeholder10", text = "", row = 4, col = 2, active = false },
+	{ id = "placeholder11", text = "", row = 4, col = 3, active = false },
+	-- Row 5
+	{ id = "placeholder12", text = "", row = 5, col = 1, active = false },
+	{ id = "placeholder13", text = "", row = 5, col = 2, active = false },
+	{ id = "placeholder14", text = "", row = 5, col = 3, active = false },
+	-- Row 6
+	{ id = "placeholder15", text = "", row = 6, col = 1, active = false },
+	{ id = "placeholder16", text = "", row = 6, col = 2, active = false },
+	{ id = "placeholder17", text = "", row = 6, col = 3, active = false },
 }
 
 -- ============================================================================
@@ -158,18 +169,18 @@ function RightMenuBar.handleClick(buttonId)
 		RightMenuBar.onSaveClick()
 	elseif buttonId == "manage" and RightMenuBar.onManageClick then
 		RightMenuBar.onManageClick()
+	elseif buttonId == "loyalty" and RightMenuBar.onLoyaltyClick then
+		RightMenuBar.onLoyaltyClick()
 	elseif buttonId == "store" and RightMenuBar.onStoreClick then
 		RightMenuBar.onStoreClick()
 	elseif buttonId == "spins" and RightMenuBar.onSpinsClick then
 		RightMenuBar.onSpinsClick()
+	elseif buttonId == "settings" and RightMenuBar.onSettingsClick then
+		RightMenuBar.onSettingsClick()
 	elseif buttonId == "sabotage" and RightMenuBar.onSabotageClick then
 		RightMenuBar.onSabotageClick()
 	elseif buttonId == "assets" and RightMenuBar.onAssetsClick then
 		RightMenuBar.onAssetsClick()
-	elseif buttonId == "loyalty" and RightMenuBar.onLoyaltyClick then
-		RightMenuBar.onLoyaltyClick()
-	elseif buttonId == "settings" and RightMenuBar.onSettingsClick then
-		RightMenuBar.onSettingsClick()
 	end
 end
 

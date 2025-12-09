@@ -38,9 +38,6 @@ local clientMemoryLabels = {}
 -- Client-side memory trackers
 local clientMemoryTrackers = {}
 
--- Connection tracking (for cleanup)
-local connections = {}
-
 -- State
 local isVisible = false
 local isListening = false
@@ -749,43 +746,6 @@ function DebugPanel.toggle()
 end
 
 -- ============================================================================
--- CLEANUP
--- ============================================================================
-
-function DebugPanel.cleanup()
-	-- Disconnect all tracked connections
-	for name, conn in pairs(connections) do
-		if conn and typeof(conn) == "RBXScriptConnection" then
-			conn:Disconnect()
-		end
-	end
-	connections = {}
-end
-
-function DebugPanel.destroy()
-	DebugPanel.hide()
-	DebugPanel.cleanup()
-
-	if mainFrame then
-		mainFrame:Destroy()
-		mainFrame = nil
-	end
-	if screenGui then
-		screenGui:Destroy()
-		screenGui = nil
-	end
-
-	-- Reset state
-	eventLog = nil
-	statsLabels = {}
-	memoryLabels = {}
-	clientMemoryLabels = {}
-	events = {}
-
-	print("[DebugPanel] Destroyed and cleaned up")
-end
-
--- ============================================================================
 -- MAIN UI CREATION
 -- ============================================================================
 
@@ -840,11 +800,7 @@ function DebugPanel.createUI()
 		end
 	end)
 
-	-- Track drag connection for cleanup
-	if connections.dragInput then
-		connections.dragInput:Disconnect()
-	end
-	connections.dragInput = UserInputService.InputChanged:Connect(function(input)
+	UserInputService.InputChanged:Connect(function(input)
 		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
 			updateDrag(input)
 		end
@@ -873,11 +829,7 @@ function DebugPanel.initialize()
 
 		-- Listen for real-time events from server
 		if DebugDataStoreEvent then
-			-- Cleanup old connection if exists
-			if connections.dataStoreEvent then
-				connections.dataStoreEvent:Disconnect()
-			end
-			connections.dataStoreEvent = DebugDataStoreEvent.OnClientEvent:Connect(function(event)
+			DebugDataStoreEvent.OnClientEvent:Connect(function(event)
 				DebugPanel.addEvent(event)
 			end)
 		end
@@ -956,10 +908,7 @@ function DebugPanel.initialize()
 	end
 
 	-- F9 to toggle
-	if connections.f9Toggle then
-		connections.f9Toggle:Disconnect()
-	end
-	connections.f9Toggle = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		if gameProcessed then return end
 		if input.KeyCode == Enum.KeyCode.F9 then
 			DebugPanel.toggle()

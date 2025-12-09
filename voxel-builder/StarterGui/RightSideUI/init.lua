@@ -20,11 +20,11 @@ local SaveMenu = require(script.Parent.SaveMenu)
 local ManageMenu = require(script.Parent.ManageMenu)
 local CurrencyDisplay = require(script.Parent.CurrencyDisplay)
 local PlotBoardClient = require(script.Parent.PlotBoardClient)
-local SettingsMenu = require(script.Parent.SettingsMenu)
+local LoyaltyMenu = require(script.Parent.LoyaltyMenu)
 local StoreMenu = require(script.Parent.StoreMenu)
 local SpinsMenu = require(script.Parent.SpinsMenu)
+local SettingsMenu = require(script.Parent.SettingsMenu)
 local SabotageMenu = require(script.Parent.SabotageMenu)
-local LoyaltyMenu = require(script.Parent.LoyaltyMenu)
 local AssetsMenu = require(script.Parent.AssetsMenu)
 
 local RightSideUI = {}
@@ -45,11 +45,11 @@ function RightSideUI.initialize(UIState)
 	SaveMenu.create(UIState)
 	ManageMenu.create(UIState)
 	PlotBoardClient.create(UIState)
-	SettingsMenu.create(UIState)
+	LoyaltyMenu.create(UIState)
 	StoreMenu.create(UIState)
 	SpinsMenu.create(UIState)
+	SettingsMenu.create(UIState)
 	SabotageMenu.create(UIState)
-	LoyaltyMenu.create(UIState)
 	AssetsMenu.create(UIState)
 
 	-- Wire up callbacks
@@ -65,6 +65,12 @@ function RightSideUI.initialize(UIState)
 		end
 	end
 
+	RightMenuBar.onLoyaltyClick = function()
+		if LoyaltyMenu.toggle then
+			LoyaltyMenu.toggle()
+		end
+	end
+
 	RightMenuBar.onStoreClick = function()
 		if StoreMenu.toggle then
 			StoreMenu.toggle()
@@ -74,6 +80,12 @@ function RightSideUI.initialize(UIState)
 	RightMenuBar.onSpinsClick = function()
 		if SpinsMenu.toggle then
 			SpinsMenu.toggle()
+		end
+	end
+
+	RightMenuBar.onSettingsClick = function()
+		if SettingsMenu.toggle then
+			SettingsMenu.toggle()
 		end
 	end
 
@@ -89,19 +101,7 @@ function RightSideUI.initialize(UIState)
 		end
 	end
 
-	RightMenuBar.onLoyaltyClick = function()
-		if LoyaltyMenu.toggle then
-			LoyaltyMenu.toggle()
-		end
-	end
-
-	RightMenuBar.onSettingsClick = function()
-		if SettingsMenu.toggle then
-			SettingsMenu.toggle()
-		end
-	end
-
-	print("[RightSideUI] Initialized with all 8 menus!")
+	print("[RightSideUI] Initialized!")
 end
 
 -- ============================================================================
@@ -111,11 +111,11 @@ RightSideUI.RightMenuBar = RightMenuBar
 RightSideUI.SaveMenu = SaveMenu
 RightSideUI.ManageMenu = ManageMenu
 RightSideUI.CurrencyDisplay = CurrencyDisplay
-RightSideUI.SettingsMenu = SettingsMenu
+RightSideUI.LoyaltyMenu = LoyaltyMenu
 RightSideUI.StoreMenu = StoreMenu
 RightSideUI.SpinsMenu = SpinsMenu
+RightSideUI.SettingsMenu = SettingsMenu
 RightSideUI.SabotageMenu = SabotageMenu
-RightSideUI.LoyaltyMenu = LoyaltyMenu
 RightSideUI.AssetsMenu = AssetsMenu
 
 return RightSideUI

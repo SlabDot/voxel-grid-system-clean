@@ -34,8 +34,7 @@ UIState.state = {
 	selectedFavorite = nil,
 	hasPlot = true,              -- Will be updated by init
 	favorites = {},              -- Array of template references
-	viewportConnections = {},    -- RenderStepped connections for 3D previews (BuildMenu)
-	configPreviewConnections = {}, -- RenderStepped connections for 3D previews (ConfigPopup)
+	viewportConnections = {},    -- RenderStepped connections for 3D previews
 	configTarget = nil,          -- Block being configured
 	searchQuery = nil,           -- Current search query
 	-- Copy mode

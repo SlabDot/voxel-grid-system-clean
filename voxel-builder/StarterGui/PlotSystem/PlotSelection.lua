@@ -110,9 +110,6 @@ local state = {
 -- UI References
 local ui = {}
 
--- Connection tracking (for cleanup)
-local connections = {}
-
 -- ============================================================================
 -- UTILITY FUNCTIONS (Using UIFramework)
 -- ============================================================================
@@ -574,7 +571,7 @@ end
 -- EVENT HANDLERS
 -- ============================================================================
 
-connections.plotOwnershipChanged = PlotOwnershipChangedEvent.OnClientEvent:Connect(function(plotId, ownerId, ownerName)
+PlotOwnershipChangedEvent.OnClientEvent:Connect(function(plotId, ownerId, ownerName)
 	if ownerId == player.UserId then
 		state.currentPlotId = plotId
 		ui.headerTitle.Text = "Your Plot"
@@ -588,7 +585,7 @@ connections.plotOwnershipChanged = PlotOwnershipChangedEvent.OnClientEvent:Conne
 	updatePlotButton(plotId, ownerId, ownerName)
 end)
 
-connections.initializePlotData = InitializePlotDataEvent.OnClientEvent:Connect(function(data)
+InitializePlotDataEvent.OnClientEvent:Connect(function(data)
 	if data.type == "allPlots" then
 		task.wait(0.5)
 		refreshPlotList()
@@ -639,7 +636,7 @@ end)
 -- INPUT HANDLING
 -- ============================================================================
 
-connections.inputBegan = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if input.KeyCode == Enum.KeyCode.Tab then
 		-- Don't toggle if a modal popup is open (like ConfigPopup)
 		local modalOpen = MenuManager.getCurrentInLayer(MenuManager.Layer.MODAL_POPUP)
@@ -650,42 +647,6 @@ connections.inputBegan = UserInputService.InputBegan:Connect(function(input, gam
 		toggleVisibility()
 	end
 end)
-
--- ============================================================================
--- CLEANUP
--- ============================================================================
-
--- Disconnect all tracked connections (prevents memory leaks)
-local function cleanup()
-	for name, conn in pairs(connections) do
-		if conn and typeof(conn) == "RBXScriptConnection" then
-			conn:Disconnect()
-		end
-	end
-	connections = {}
-end
-
--- Full destroy - cleanup and remove UI
-local function destroy()
-	cleanup()
-
-	-- Unregister from MenuManager
-	if MenuManager.unregisterMenu then
-		MenuManager.unregisterMenu("plotSelection")
-	end
-
-	-- Destroy UI
-	if ui.screenGui then
-		ui.screenGui:Destroy()
-	end
-
-	-- Reset state
-	state.plotButtons = {}
-	state.currentPlotId = nil
-	ui = {}
-
-	print("[PlotSelectionUI] Destroyed and cleaned up")
-end
 
 -- ============================================================================
 -- INITIALIZATION

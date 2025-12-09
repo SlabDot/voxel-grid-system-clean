@@ -19,7 +19,6 @@ local DataManagerFolder = script.Parent
 local DataStoreCore = require(DataManagerFolder.DataStoreCore)
 local PlayerStatsManager = require(DataManagerFolder.PlayerStatsManager)
 local PlotSaveManager = require(DataManagerFolder.PlotSaveManager)
-local PlayerSettingsManager = require(DataManagerFolder.PlayerSettingsManager)
 
 -- Load DataStoreMonitor
 local DataStoreMonitor = nil
@@ -64,7 +63,6 @@ local DataManager = {}
 DataManager.Core = DataStoreCore
 DataManager.PlayerStats = PlayerStatsManager
 DataManager.PlotSave = PlotSaveManager
-DataManager.PlayerSettings = PlayerSettingsManager
 
 -- ============================================================================
 -- INITIALIZATION
@@ -79,53 +77,46 @@ function DataManager.init()
 	PlotSaveManager.init()
 	PlotManager = require(ServerStorage:WaitForChild("PlotSystem"):WaitForChild("PlotManager"))
 
-	-- Initialize PlayerSettingsManager
-	PlayerSettingsManager.init(DataStoreCore)
-
 	-- Initialize DataStoreMonitor
 	local monitor = getMonitor()
 	if monitor then
 		monitor.initialize()
 		print("[DataManager] DataStoreMonitor initialized!")
 
-		-- Register memory trackers for leak detection (if supported)
-		if monitor.registerMemoryTracker then
-			monitor.registerMemoryTracker("DataCache", function()
-				-- Count entries in DataStoreCore's cache
+		-- Register memory trackers for leak detection
+		monitor.registerMemoryTracker("DataCache", function()
+			-- Count entries in DataStoreCore's cache
+			local count = 0
+			local cacheRef = DataStoreCore._getCache and DataStoreCore._getCache()
+			if cacheRef then
+				for _ in pairs(cacheRef) do count = count + 1 end
+			end
+			return count
+		end)
+
+		monitor.registerMemoryTracker("LoadedPlayers", function()
+			local count = 0
+			for _ in pairs(loadedPlayers) do count = count + 1 end
+			return count
+		end)
+
+		monitor.registerMemoryTracker("UnsavedChanges", function()
+			local count = 0
+			for _ in pairs(unsavedChanges) do count = count + 1 end
+			return count
+		end)
+
+		monitor.registerMemoryTracker("PlotObjects", function()
+			if PlotManager and PlotManager._getPlotObjects then
 				local count = 0
-				local cacheRef = DataStoreCore._getCache and DataStoreCore._getCache()
-				if cacheRef then
-					for _ in pairs(cacheRef) do count = count + 1 end
+				local plotObjs = PlotManager._getPlotObjects()
+				if plotObjs then
+					for _ in pairs(plotObjs) do count = count + 1 end
 				end
 				return count
-			end)
-
-			monitor.registerMemoryTracker("LoadedPlayers", function()
-				local count = 0
-				for _ in pairs(loadedPlayers) do count = count + 1 end
-				return count
-			end)
-
-			monitor.registerMemoryTracker("UnsavedChanges", function()
-				local count = 0
-				for _ in pairs(unsavedChanges) do count = count + 1 end
-				return count
-			end)
-
-			monitor.registerMemoryTracker("PlotObjects", function()
-				if PlotManager and PlotManager._getPlotObjects then
-					local count = 0
-					local plotObjs = PlotManager._getPlotObjects()
-					if plotObjs then
-						for _ in pairs(plotObjs) do count = count + 1 end
-					end
-					return count
-				end
-				return 0
-			end)
-		else
-			warn("[DataManager] DataStoreMonitor missing registerMemoryTracker - sync your files!")
-		end
+			end
+			return 0
+		end)
 
 		-- Set up debug listener toggle
 		local DebugToggleListener = Remotes:FindFirstChild("DebugToggleListener")
@@ -312,16 +303,6 @@ function DataManager.restorePlayerBuild(player, data)
 					newObject:SetPrimaryPartCFrame(finalCFrame)
 				elseif newObject:IsA("BasePart") then
 					newObject.CFrame = finalCFrame
-				end
-
-				-- Set collision group for efficient raycasting (placed blocks only mode)
-				if newObject:IsA("BasePart") then
-					newObject.CollisionGroup = "PlacedBlocks"
-				end
-				for _, part in ipairs(newObject:GetDescendants()) do
-					if part:IsA("BasePart") then
-						part.CollisionGroup = "PlacedBlocks"
-					end
 				end
 
 				newObject.Parent = placedFolder or workspace

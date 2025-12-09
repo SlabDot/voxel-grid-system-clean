@@ -37,12 +37,21 @@ end
 -- @param connectionsTable: Optional table to store RenderStepped connection for cleanup
 -- @return viewport: The created ViewportFrame
 function Preview3D.create3DPreview(object, parent, size, connectionsTable)
+	if not object then
+		warn("[Preview3D] No object provided")
+		return nil
+	end
+
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Name = "Preview3D"
 	viewport.Size = size or UDim2.new(1, -8, 1, -8)
 	viewport.Position = UDim2.new(0.5, 0, 0.5, 0)
 	viewport.AnchorPoint = Vector2.new(0.5, 0.5)
 	viewport.BackgroundTransparency = 1
+	-- Add lighting to viewport so objects are visible
+	viewport.Ambient = Color3.fromRGB(200, 200, 200)
+	viewport.LightColor = Color3.fromRGB(255, 255, 255)
+	viewport.LightDirection = Vector3.new(-1, -1, -1)
 	viewport.Parent = parent
 
 	local previewModel = object:Clone()
@@ -148,12 +157,21 @@ end
 -- @param cameraAngle: Optional camera angle in degrees (default 35)
 -- @return viewport: The created ViewportFrame
 function Preview3D.createStaticPreview(object, parent, size, cameraAngle)
+	if not object then
+		warn("[Preview3D] No object provided for static preview")
+		return nil
+	end
+
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Name = "Preview3D"
 	viewport.Size = size or UDim2.new(1, -8, 1, -8)
 	viewport.Position = UDim2.new(0.5, 0, 0.5, 0)
 	viewport.AnchorPoint = Vector2.new(0.5, 0.5)
 	viewport.BackgroundTransparency = 1
+	-- Add lighting to viewport so objects are visible
+	viewport.Ambient = Color3.fromRGB(200, 200, 200)
+	viewport.LightColor = Color3.fromRGB(255, 255, 255)
+	viewport.LightDirection = Vector3.new(-1, -1, -1)
 	viewport.Parent = parent
 
 	local previewModel = object:Clone()

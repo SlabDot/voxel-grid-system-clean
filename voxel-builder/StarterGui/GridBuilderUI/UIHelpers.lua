@@ -50,27 +50,27 @@ function UIHelpers.getGridLayout()
 			-- ActionButtons: above toolbar, only visible when build tool selected
 			-- elementSpacing: fixed pixel gap between UI elements (not based on button size)
 			actionButtons = { rowSpan = 4, bottomGap = 0.1, elementSpacing = 8 },
-			-- BuildMenu: almost full height, gap accounts for actionButtons
-			buildMenu = { colSpan = 23, rowSpan = 38, gap = 1.5 },
+			-- BuildMenu: almost full screen (1.5x bigger)
+			buildMenu = { colSpan = 24, rowSpan = 44, gap = 1.5 },
 			-- ConfigPopup: bottom sheet style
 			configPopup = { colSpan = 23, rowSpan = 22, bottomOffset = 0.5 },
 		},
 		tablet = {
 			toolbar = { colSpan = 12, rowSpan = 8, bottomOffset = 1, gap = 0.08, maxSize = 90 },
 			actionButtons = { rowSpan = 5, bottomGap = 0.1, elementSpacing = 10 },
-			buildMenu = { colSpan = 16, rowSpan = 36, gap = 1.5 },
+			buildMenu = { colSpan = 22, rowSpan = 42, gap = 1.5 },
 			configPopup = { colSpan = 10, rowSpan = 20, bottomOffset = 0.5 },
 		},
 		pc = {
 			toolbar = { colSpan = 9, rowSpan = 8, bottomOffset = 1, gap = 0.08, maxSize = 100 },
 			actionButtons = { rowSpan = 5, bottomGap = 0.1, elementSpacing = 12 },
-			buildMenu = { colSpan = 12, rowSpan = 36, gap = 1.5 },
+			buildMenu = { colSpan = 22, rowSpan = 42, gap = 1.5 },
 			configPopup = { colSpan = 8, rowSpan = 20, bottomOffset = 0.5 },
 		},
 		console = {
 			toolbar = { colSpan = 10, rowSpan = 9, bottomOffset = 1.5, gap = 0.08, maxSize = 110 },
 			actionButtons = { rowSpan = 6, bottomGap = 0.1, elementSpacing = 14 },
-			buildMenu = { colSpan = 12, rowSpan = 36, gap = 2 },
+			buildMenu = { colSpan = 22, rowSpan = 42, gap = 2 },
 			configPopup = { colSpan = 9, rowSpan = 20, bottomOffset = 1 },
 		},
 	}

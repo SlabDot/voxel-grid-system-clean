@@ -33,6 +33,9 @@ local SETTING_TYPES = {
 local DataStoreCore = nil
 local Remotes = nil
 
+-- In-memory cache of player settings (saved to DataStore on leave)
+local settingsCache = {}
+
 -- ============================================================================
 -- INITIALIZATION
 -- ============================================================================
@@ -59,9 +62,32 @@ function PlayerSettingsManager.init(dataStoreCore)
 
 	if UpdatePlayerSetting then
 		UpdatePlayerSetting.OnServerInvoke = function(player, settingKey, value)
+			-- Handle bulk update when settingKey is "all"
+			if settingKey == "all" and type(value) == "table" then
+				return PlayerSettingsManager.updateSettings(player, value)
+			end
 			return PlayerSettingsManager.updateSetting(player, settingKey, value)
 		end
 	end
+
+	-- Create SendPlayerSettings remote if it doesn't exist (for client to send on leave)
+	local SendPlayerSettings = Remotes:FindFirstChild("SendPlayerSettings")
+	if not SendPlayerSettings then
+		SendPlayerSettings = Instance.new("RemoteEvent")
+		SendPlayerSettings.Name = "SendPlayerSettings"
+		SendPlayerSettings.Parent = Remotes
+	end
+
+	SendPlayerSettings.OnServerEvent:Connect(function(player, settingsTable)
+		if type(settingsTable) ~= "table" then return end
+		-- Cache settings in memory (will be saved on player leave)
+		PlayerSettingsManager.cacheSettings(player, settingsTable)
+	end)
+
+	-- Save cached settings when player leaves
+	game:GetService("Players").PlayerRemoving:Connect(function(player)
+		PlayerSettingsManager.saveOnLeave(player)
+	end)
 
 	print("[PlayerSettingsManager] Initialized!")
 end
@@ -214,6 +240,86 @@ function PlayerSettingsManager.updateSettings(player, settingsTable)
 	end
 
 	return true
+end
+
+-- ============================================================================
+-- CACHE SETTINGS (in-memory, no DataStore hit)
+-- ============================================================================
+
+--[[
+	Caches settings in memory for a player
+	Called when client sends settings on menu close
+	@param player - The player
+	@param settingsTable - Table of settings to cache
+]]
+function PlayerSettingsManager.cacheSettings(player, settingsTable)
+	local userId = tostring(player.UserId)
+
+	-- Validate settings
+	local validSettings = {}
+	for key, value in pairs(settingsTable) do
+		if SETTING_TYPES[key] and type(value) == SETTING_TYPES[key] then
+			-- Clamp numeric values
+			if key == "musicVolume" or key == "sfxVolume" then
+				value = math.clamp(value, 0, 100)
+			end
+			validSettings[key] = value
+		end
+	end
+
+	settingsCache[userId] = validSettings
+	print("[PlayerSettingsManager] Cached settings for", player.Name)
+end
+
+-- ============================================================================
+-- SAVE ON LEAVE (writes cache to DataStore)
+-- ============================================================================
+
+--[[
+	Saves cached settings to DataStore when player leaves
+	@param player - The player leaving
+]]
+function PlayerSettingsManager.saveOnLeave(player)
+	local userId = tostring(player.UserId)
+	local cachedSettings = settingsCache[userId]
+
+	if not cachedSettings then
+		-- No cached settings, nothing to save
+		return
+	end
+
+	if not DataStoreCore then
+		warn("[PlayerSettingsManager] DataStoreCore not initialized, cannot save settings")
+		settingsCache[userId] = nil
+		return
+	end
+
+	-- Load current data
+	local success, data = DataStoreCore.loadPlayerData(player)
+	if not success then
+		warn("[PlayerSettingsManager] Failed to load data for settings save")
+		settingsCache[userId] = nil
+		return
+	end
+
+	-- Merge cached settings into data
+	data = data or {}
+	data.settings = data.settings or {}
+
+	for key, value in pairs(cachedSettings) do
+		data.settings[key] = value
+	end
+
+	-- Save to DataStore
+	local saveSuccess = DataStoreCore.savePlayerData(player, data)
+	if saveSuccess then
+		print("[PlayerSettingsManager] Saved settings for", player.Name, "on leave")
+	else
+		warn("[PlayerSettingsManager] Failed to save settings for", player.Name)
+	end
+
+	-- Clear cache
+	settingsCache[userId] = nil
 end
 
 return PlayerSettingsManager

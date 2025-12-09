@@ -54,8 +54,6 @@ UIFramework.UIComponents = require(script.Parent.Components.UIComponents)
 UIFramework.DefaultTools = require(script.Parent.Components.DefaultTools)
 UIFramework.BaseMenu = require(script.Parent.Components.BaseMenu)
 UIFramework.BasePopup = require(script.Parent.Components.BasePopup)
-UIFramework.Slider = require(script.Parent.Components.Slider)
-UIFramework.Toggle = require(script.Parent.Components.Toggle)
 
 -- ============================================================================
 -- LOAD MANAGER MODULES
@@ -103,16 +101,6 @@ UIFramework.BasePopup._popupManager = UIFramework.PopupManager
 -- UIComponents
 UIFramework.UIComponents._framework = UIFramework
 
--- Slider
-UIFramework.Slider._framework = UIFramework
-
--- Toggle
-UIFramework.Toggle._framework = UIFramework
-
--- SceneUI
-UIFramework.SceneUI._menuManager = UIFramework.MenuManager
-UIFramework.SceneUI._animations = UIFramework.Animations
-
 -- Short aliases for common modules
 UIFramework.Device = UIFramework.DeviceDetection
 UIFramework.Responsive = UIFramework.ResponsiveScaling
@@ -128,10 +116,6 @@ UIFramework.Colors = UIFramework.Theme.Colors
 UIFramework.addCorner = UIFramework.Styling.addCorner
 UIFramework.addStroke = UIFramework.Styling.addStroke
 UIFramework.addPadding = UIFramework.Styling.addPadding
-UIFramework.addPaddingCustom = UIFramework.Styling.addPaddingCustom
-UIFramework.createImage = UIFramework.Styling.createImage
-UIFramework.createBackgroundImage = UIFramework.Styling.createBackgroundImage
-UIFramework.createImageButton = UIFramework.Styling.createImageButton
 
 -- Animations
 UIFramework.smoothTween = UIFramework.Animations.smoothTween
@@ -173,18 +157,6 @@ UIFramework.create3DPreview = UIFramework.Preview3D.create3DPreview
 UIFramework.getDefaultTools = UIFramework.DefaultTools.getDefaultTools
 UIFramework.ToolColors = UIFramework.DefaultTools.ToolColors
 
--- Slider
-UIFramework.createSlider = UIFramework.Slider.create
-
--- Toggle
-UIFramework.createToggle = UIFramework.Toggle.create
-
--- UIComponents helpers
-UIFramework.createScrollContainer = UIFramework.UIComponents.createScrollContainer
-UIFramework.createPopupHeader = UIFramework.UIComponents.createPopupHeader
-UIFramework.addHoverEffect = UIFramework.UIComponents.addHoverEffect
-UIFramework.createToggleRow = UIFramework.UIComponents.createToggleRow
-
 -- Layout Defaults
 UIFramework.getDeviceConfig = UIFramework.LayoutDefaults.getDeviceConfig
 UIFramework.getMenuPreset = UIFramework.LayoutDefaults.getMenuPreset
@@ -207,14 +179,90 @@ UIFramework.playPulse = UIFramework.Effects.playPulse
 UIFramework.playShake = UIFramework.Effects.playShake
 UIFramework.applyGlow = UIFramework.Effects.applyGlow
 
--- SceneUI (for scene-based UI elements in ForAvilip folder)
-UIFramework.getSceneFolder = UIFramework.SceneUI.getSceneFolder
-UIFramework.cloneSceneUI = UIFramework.SceneUI.clone
-UIFramework.findByPath = UIFramework.SceneUI.findByPath
-UIFramework.wireButton = UIFramework.SceneUI.wireButton
-UIFramework.wireCloseButton = UIFramework.SceneUI.wireCloseButton
-UIFramework.createSceneMenu = UIFramework.SceneUI.createMenu
-UIFramework.spinTo = UIFramework.SceneUI.spinTo
+-- ============================================================================
+-- HELPER: Create Focus Mode (dim overlay behind popups)
+-- ============================================================================
+-- Returns a shared dim overlay API - all menus share ONE overlay
+-- @param popupFrame: The popup frame (unused, kept for API compatibility)
+-- @param screenGui: The ScreenGui to parent the overlay to
+-- @return table: { show(), hide(), destroy() }
+
+-- Shared overlay state
+local sharedFocusOverlay = nil
+local focusOverlayRefCount = 0
+
+function UIFramework.createFocusMode(popupFrame, screenGui)
+	local TweenService = game:GetService("TweenService")
+
+	-- Create shared overlay only once
+	if not sharedFocusOverlay or not sharedFocusOverlay.Parent then
+		sharedFocusOverlay = Instance.new("Frame")
+		sharedFocusOverlay.Name = "FocusModeOverlay"
+		sharedFocusOverlay.Size = UDim2.new(1, 0, 1, 0)
+		sharedFocusOverlay.Position = UDim2.new(0, 0, 0, 0)
+		sharedFocusOverlay.BackgroundColor3 = Color3.new(0, 0, 0)
+		sharedFocusOverlay.BackgroundTransparency = 1
+		sharedFocusOverlay.BorderSizePixel = 0
+		sharedFocusOverlay.ZIndex = 50  -- Fixed ZIndex for overlay
+		sharedFocusOverlay.Visible = false
+		sharedFocusOverlay.Parent = screenGui
+
+		-- Input blocker (prevents clicks through overlay)
+		local blocker = Instance.new("TextButton")
+		blocker.Name = "InputBlocker"
+		blocker.Size = UDim2.new(1, 0, 1, 0)
+		blocker.BackgroundTransparency = 1
+		blocker.Text = ""
+		blocker.AutoButtonColor = false
+		blocker.Parent = sharedFocusOverlay
+
+		focusOverlayRefCount = 0
+	end
+
+	local api = {}
+	local isShowing = false
+
+	function api.show()
+		if isShowing then return end
+		isShowing = true
+		focusOverlayRefCount = focusOverlayRefCount + 1
+
+		sharedFocusOverlay.Visible = true
+
+		local tween = TweenService:Create(sharedFocusOverlay,
+			TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			{ BackgroundTransparency = 0.5 }
+		)
+		tween:Play()
+	end
+
+	function api.hide()
+		if not isShowing then return end
+		isShowing = false
+		focusOverlayRefCount = math.max(0, focusOverlayRefCount - 1)
+
+		-- Only hide if no other menus are using it
+		if focusOverlayRefCount == 0 then
+			local tween = TweenService:Create(sharedFocusOverlay,
+				TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+				{ BackgroundTransparency = 1 }
+			)
+			tween:Play()
+			tween.Completed:Once(function()
+				if focusOverlayRefCount == 0 then
+					sharedFocusOverlay.Visible = false
+				end
+			end)
+		end
+	end
+
+	function api.destroy()
+		-- Just hide, don't destroy shared overlay
+		api.hide()
+	end
+
+	return api
+end
 
 -- ============================================================================
 -- HELPER: Create Extended Colors

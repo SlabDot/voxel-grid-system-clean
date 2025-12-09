@@ -159,16 +159,6 @@ createRemoteEvent("DebugDataStoreEvent")
 -- Client -> Server: Toggle debug panel listener
 createRemoteEvent("DebugToggleListener")
 
--- ==================== SETTINGS EVENTS ====================
--- Client -> Server: Get player settings
-createRemoteFunction("GetPlayerSettings")
-
--- Client -> Server: Update a single setting
-createRemoteFunction("UpdatePlayerSetting")
-
--- Server -> Client: Settings changed notification
-createRemoteEvent("SettingsChanged")
-
 print("[NetworkSetup] Remote events and functions created successfully!")
 print("Available Remotes:")
 for _, remote in ipairs(remotesFolder:GetChildren()) do

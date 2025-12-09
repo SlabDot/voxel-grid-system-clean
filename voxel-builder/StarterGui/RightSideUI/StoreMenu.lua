@@ -1,193 +1,223 @@
 --[[
-	StoreMenu - Robux shop placeholder
+	StoreMenu - Robux shop with scene-based UI
 
-	Based on UI design - shows purchasable items in a grid layout.
-	Easy to customize with background images and custom assets.
+	Loads pre-built StoreMenu UI from DoneScreens folder and wires up logic.
+	Updates existing item cards with purchase functionality.
+
+	Framework Integration:
+	- Uses SceneUI to load pre-built UI from DoneScreens
+	- Uses Grid system for positioning (centered popup)
+	- Uses UIFramework animations and sound effects
+	- Uses Focus Mode for immersive overlay + zoom
+
+	Scene UI Structure (in StarterGui/DoneScreens/StoreMenu):
+	- StoreMenu [Frame]
+	  - Header [Frame]
+	    - Title [TextLabel]
+	    - CloseButton [ImageButton]
+	  - Content [ScrollingFrame]
+	    - Item_1, Item_2, etc. [Frame] - Item cards (wired at runtime)
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
+local SceneUI = UIFramework.SceneUI
 local MenuManager = UIFramework.MenuManager
-local UI = UIFramework.UIComponents
 local Toast = UIFramework.Toast
+local Grid = UIFramework.Grid
 
 local StoreMenu = {}
 
 -- UIState is passed during create()
 local UIState = nil
 
+-- Internal state
+local state = {
+	frame = nil,         -- Cloned StoreMenu frame
+	focusMode = nil,     -- Focus mode (background + zoom) from UIFramework
+	content = nil,       -- ScrollingFrame for items
+}
+
+-- Connections for cleanup
+local connections = {}
+
 -- ============================================================================
--- CONFIGURATION (Easy to customize)
+-- CONFIGURATION
 -- ============================================================================
 local CONFIG = {
-	-- Menu dimensions
-	MENU_WIDTH = 450,
-	MENU_HEIGHT = 500,
+	-- Scene UI name (in DoneScreens folder)
+	SCENE_NAME = "StoreMenu",
 
-	-- Custom assets (replace with your rbxassetid)
-	BACKGROUND_IMAGE = "",  -- "rbxassetid://xxx" for custom background
-	HEADER_IMAGE = "",      -- "rbxassetid://xxx" for header decoration
-
-	-- Colors
-	HEADER_COLOR = Color3.fromRGB(0, 180, 100),  -- Green
-	ACCENT_COLOR = Color3.fromRGB(0, 200, 120),
-
-	-- Placeholder items (replace with real products)
-	ITEMS = {
-		{ name = "100 Coins", price = 50, image = "" },
-		{ name = "500 Coins", price = 200, image = "" },
-		{ name = "VIP Pass", price = 500, image = "" },
-		{ name = "Extra Slot", price = 150, image = "" },
-		{ name = "Speed Boost", price = 75, image = "" },
-		{ name = "Rare Block Pack", price = 300, image = "" },
+	-- Grid positioning (24 columns x 48 rows)
+	GRID = {
+		colSpan = 10,       -- Width in grid columns
+		rowSpan = 28,       -- Height in grid rows
+		topOffset = 8,      -- Offset from top in rows
 	},
 }
+
+-- ============================================================================
+-- WIRE UI ELEMENTS
+-- ============================================================================
+local function wireUIElements()
+	if not state.frame then return end
+
+	-- Wire close button
+	local closeButton = SceneUI.findByPath(state.frame, "Header.CloseButton")
+	if closeButton then
+		connections.closeClick = closeButton.MouseButton1Click:Connect(function()
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playButtonClick()
+			end
+			StoreMenu.close()
+		end)
+
+		connections.closeEnter = closeButton.MouseEnter:Connect(function()
+			UIFramework.smoothTween(closeButton, { ImageTransparency = 0.3 }, 0.15):Play()
+		end)
+		connections.closeLeave = closeButton.MouseLeave:Connect(function()
+			UIFramework.smoothTween(closeButton, { ImageTransparency = 0 }, 0.15):Play()
+		end)
+	end
+
+	-- Get content reference
+	state.content = state.frame:FindFirstChild("Content", true)
+
+	-- Wire all item cards
+	if state.content then
+		for _, item in ipairs(state.content:GetChildren()) do
+			if item:IsA("Frame") and item.Name:match("^Item_") then
+				local buyBtn = item:FindFirstChild("BuyBtn")
+				if buyBtn and buyBtn:IsA("GuiButton") then
+					-- Get productId from attribute (set by builder plugin)
+					local productId = buyBtn:GetAttribute("ProductId")
+
+					if not buyBtn:GetAttribute("Wired") then
+						buyBtn:SetAttribute("Wired", true)
+
+						-- Hover effects
+						buyBtn.MouseEnter:Connect(function()
+							UIFramework.smoothTween(buyBtn, { BackgroundColor3 = Color3.fromRGB(0, 220, 140) }, 0.15):Play()
+						end)
+						buyBtn.MouseLeave:Connect(function()
+							UIFramework.smoothTween(buyBtn, { BackgroundColor3 = Color3.fromRGB(0, 200, 120) }, 0.15):Play()
+						end)
+
+						-- Purchase logic
+						buyBtn.MouseButton1Click:Connect(function()
+							if productId and productId > 0 then
+								local success, err = pcall(function()
+									MarketplaceService:PromptProductPurchase(game.Players.LocalPlayer, productId)
+								end)
+								if not success then
+									Toast.error("Purchase error", 2)
+									warn("[StoreMenu] Purchase error:", err)
+								end
+							else
+								Toast.info("Store coming soon!", 2)
+							end
+						end)
+					end
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- APPLY FRAMEWORK STYLING
+-- ============================================================================
+local function applyFrameworkStyling()
+	if not state.frame then return end
+
+	-- Position and size using grid system
+	local position, size = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+	state.frame.Position = position
+	state.frame.Size = size
+	state.frame.AnchorPoint = Vector2.new(0.5, 0)
+end
+
+-- ============================================================================
+-- UPDATE LAYOUT (Responsive)
+-- ============================================================================
+local function updateLayout()
+	if not state.frame then return end
+
+	local position, size = Grid.gridTopCentered(CONFIG.GRID.colSpan, CONFIG.GRID.rowSpan, CONFIG.GRID.topOffset)
+	state.frame.Position = position
+	state.frame.Size = size
+end
 
 -- ============================================================================
 -- CREATE
 -- ============================================================================
 function StoreMenu.create(uiState)
 	UIState = uiState
-	local Colors = UIState.Colors
 	local ui = UIState.ui
 
-	-- Main popup frame
-	local menu = Instance.new("Frame")
-	menu.Name = "StoreMenu"
-	menu.Size = UDim2.new(0, CONFIG.MENU_WIDTH, 0, CONFIG.MENU_HEIGHT)
-	menu.Position = UDim2.new(0.5, 0, 0.5, 0)
-	menu.AnchorPoint = Vector2.new(0.5, 0.5)
-	menu.BackgroundColor3 = Colors.Background
-	menu.BackgroundTransparency = 0.05
-	menu.Visible = false
-	menu.Parent = ui.screenGui
-
-	UIFramework.addCorner(menu, 12)
-	UIFramework.addStroke(menu, Colors.SlotBorder, 2)
-
-	ui.storeMenu = menu
-	UIFramework.registerComponent("StoreMenu", menu)
-
-	-- Optional background image
-	if CONFIG.BACKGROUND_IMAGE ~= "" then
-		UIFramework.createBackgroundImage(menu, CONFIG.BACKGROUND_IMAGE, 0.3)
+	-- Check if scene UI exists
+	if not SceneUI.exists(CONFIG.SCENE_NAME) then
+		warn("[StoreMenu] Scene UI '" .. CONFIG.SCENE_NAME .. "' not found in DoneScreens folder")
+		warn("[StoreMenu] Please run the StoreMenuBuilder plugin to generate the UI")
+		return
 	end
 
-	-- Header (using UIFramework helper - replaces ~60 lines)
-	UIFramework.createPopupHeader({
-		title = "Store",
-		icon = "$",
-		headerColor = CONFIG.HEADER_COLOR,
-		onClose = function() StoreMenu.close() end,
-		parent = menu,
-	})
-
-	-- Content area with grid
-	local content = Instance.new("ScrollingFrame")
-	content.Name = "Content"
-	content.Size = UDim2.new(1, -24, 1, -70)
-	content.Position = UDim2.new(0, 12, 0, 58)
-	content.BackgroundTransparency = 1
-	content.ScrollBarThickness = 4
-	content.ScrollBarImageColor3 = Colors.SlotBorder
-	content.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	content.BorderSizePixel = 0
-	content.Parent = menu
-
-	local grid = Instance.new("UIGridLayout")
-	grid.CellSize = UDim2.new(0, 130, 0, 140)
-	grid.CellPadding = UDim2.new(0, 10, 0, 10)
-	grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	grid.SortOrder = Enum.SortOrder.LayoutOrder
-	grid.Parent = content
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 8)
-	padding.PaddingBottom = UDim.new(0, 8)
-	padding.Parent = content
-
-	-- Create item cards
-	for i, item in ipairs(CONFIG.ITEMS) do
-		local card = Instance.new("Frame")
-		card.Name = "Item_" .. i
-		card.BackgroundColor3 = Colors.Panel
-		card.LayoutOrder = i
-		card.Parent = content
-
-		UIFramework.addCorner(card, 8)
-
-		-- Item image placeholder
-		local imageArea = Instance.new("Frame")
-		imageArea.Name = "ImageArea"
-		imageArea.Size = UDim2.new(1, -16, 0, 70)
-		imageArea.Position = UDim2.new(0, 8, 0, 8)
-		imageArea.BackgroundColor3 = Colors.SlotBg
-		imageArea.Parent = card
-		UIFramework.addCorner(imageArea, 6)
-
-		if item.image ~= "" then
-			UIFramework.createImage({
-				image = item.image,
-				size = UDim2.new(1, 0, 1, 0),
-				cornerRadius = 6,
-				parent = imageArea,
-			})
-		else
-			-- Placeholder icon
-			local placeholderIcon = Instance.new("TextLabel")
-			placeholderIcon.Size = UDim2.new(1, 0, 1, 0)
-			placeholderIcon.BackgroundTransparency = 1
-			placeholderIcon.Text = "?"
-			placeholderIcon.TextColor3 = Colors.TextMuted
-			placeholderIcon.TextScaled = true
-			placeholderIcon.Font = Enum.Font.GothamBold
-			placeholderIcon.Parent = imageArea
-		end
-
-		-- Item name
-		UI.createLabel({
-			name = "Name",
-			text = item.name,
-			size = UDim2.new(1, -16, 0, 18),
-			position = UDim2.new(0, 8, 0, 82),
-			color = Colors.TextPrimary,
-			font = Enum.Font.GothamMedium,
-			minSize = 10, maxSize = 12,
-			truncate = true,
-			parent = card,
-		})
-
-		-- Buy button
-		local buyBtn = UI.createButton({
-			name = "BuyBtn",
-			size = UDim2.new(1, -16, 0, 28),
-			position = UDim2.new(0, 8, 1, -36),
-			bgColor = CONFIG.ACCENT_COLOR,
-			text = "R$ " .. item.price,
-			textColor = Color3.new(1, 1, 1),
-			cornerRadius = 6, minSize = 10, maxSize = 14,
-			parent = card,
-		})
-
-		buyBtn.MouseButton1Click:Connect(function()
-			Toast.info("Store coming soon!", 2)
-		end)
+	-- Clone the scene UI
+	state.frame = SceneUI.cloneAndHideOriginal(CONFIG.SCENE_NAME, ui.screenGui)
+	if not state.frame then
+		warn("[StoreMenu] Failed to clone StoreMenu")
+		return
 	end
+
+	-- Create focus mode
+	state.focusMode = UIFramework.createFocusMode(state.frame, ui.screenGui)
+
+	-- Store reference
+	ui.storeMenu = state.frame
+	UIFramework.registerComponent("StoreMenu", state.frame)
+
+	-- Apply framework styling
+	applyFrameworkStyling()
+
+	-- Wire up all UI elements
+	wireUIElements()
 
 	-- Prepare popup animations
-	UIFramework.preparePopup(menu)
+	UIFramework.preparePopup(state.frame)
+
+	-- Listen for viewport changes
+	UIFramework.onViewportChanged("StoreMenu", function()
+		updateLayout()
+	end)
 
 	-- Register with MenuManager
 	MenuManager.registerMenu({
 		id = "storeMenu",
-		frame = menu,
+		frame = state.frame,
 		layer = MenuManager.Layer.FLOATING_POPUP,
 		onOpen = function()
 			UIState.state.storeMenuOpen = true
+
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupOpen()
+			end
+
+			if state.focusMode then
+				state.focusMode.show()
+			end
 		end,
 		onClose = function()
 			UIState.state.storeMenuOpen = false
+
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupClose()
+			end
+
+			if state.focusMode then
+				state.focusMode.hide()
+			end
 		end,
 	})
 
@@ -197,6 +227,27 @@ function StoreMenu.create(uiState)
 	StoreMenu.close = api.close
 	StoreMenu.toggle = api.toggle
 	StoreMenu.isOpen = api.isOpen
+
+	print("[StoreMenu] Initialized with scene UI and framework integration")
+end
+
+-- ============================================================================
+-- CLEANUP
+-- ============================================================================
+function StoreMenu.cleanup()
+	for name, conn in pairs(connections) do
+		if conn and typeof(conn) == "RBXScriptConnection" then
+			conn:Disconnect()
+		end
+	end
+	connections = {}
+
+	UIFramework.offViewportChanged("StoreMenu")
+
+	if state.focusMode then
+		state.focusMode.destroy()
+		state.focusMode = nil
+	end
 end
 
 return StoreMenu

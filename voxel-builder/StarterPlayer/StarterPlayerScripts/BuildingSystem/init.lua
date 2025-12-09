@@ -16,96 +16,18 @@
 ]]
 
 local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local Players = game:GetService("Players")
 
--- FPS Counter
-local fpsLabel = nil
-local fpsConnection = nil
-local fpsVisible = false
-local frameCount = 0
-local lastFpsUpdate = 0
-
-local function createFpsCounter()
-	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui")
-
-	local screenGui = Instance.new("ScreenGui")
-	screenGui.Name = "FPSCounter"
-	screenGui.ResetOnSpawn = false
-	screenGui.DisplayOrder = 999
-	screenGui.Parent = playerGui
-
-	fpsLabel = Instance.new("TextLabel")
-	fpsLabel.Name = "FPSLabel"
-	fpsLabel.Size = UDim2.new(0, 120, 0, 30)
-	fpsLabel.Position = UDim2.new(0, 10, 0, 10)
-	fpsLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-	fpsLabel.BackgroundTransparency = 0.3
-	fpsLabel.TextColor3 = Color3.fromRGB(0, 255, 100)
-	fpsLabel.TextSize = 16
-	fpsLabel.Font = Enum.Font.RobotoMono
-	fpsLabel.Text = "FPS: --"
-	fpsLabel.TextXAlignment = Enum.TextXAlignment.Left
-	fpsLabel.Visible = false
-	fpsLabel.Parent = screenGui
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
-	corner.Parent = fpsLabel
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 8)
-	padding.Parent = fpsLabel
-
-	-- Update FPS every 0.5 seconds
-	fpsConnection = RunService.RenderStepped:Connect(function()
-		frameCount = frameCount + 1
-		local now = tick()
-		if now - lastFpsUpdate >= 0.5 then
-			local fps = math.floor(frameCount / (now - lastFpsUpdate))
-			fpsLabel.Text = "FPS: " .. fps
-
-			-- Color code: green > 50, yellow 30-50, red < 30
-			if fps >= 50 then
-				fpsLabel.TextColor3 = Color3.fromRGB(0, 255, 100)
-			elseif fps >= 30 then
-				fpsLabel.TextColor3 = Color3.fromRGB(255, 200, 0)
-			else
-				fpsLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
-			end
-
-			frameCount = 0
-			lastFpsUpdate = now
-		end
-	end)
-end
-
-local function toggleFpsCounter()
-	if not fpsLabel then
-		createFpsCounter()
-	end
-	fpsVisible = not fpsVisible
-	fpsLabel.Visible = fpsVisible
-	print("[FPS] Counter:", fpsVisible and "ON" or "OFF")
-end
-
--- Load modules from organized subfolders
--- Core: State management and utilities
-local BuildState = require(script.Core.BuildState)
-local BlockWireframes = require(script.Core.BlockWireframes)
-local DebugProfiler = require(script.Core.DebugProfiler)
-
--- Modes: Building interaction modes
-local PlaceMode = require(script.Modes.PlaceMode)
-local RemoveMode = require(script.Modes.RemoveMode)
-local CopyMode = require(script.Modes.CopyMode)
-local ConfigMode = require(script.Modes.ConfigMode)
-
--- Plot: Multiplayer and permission management
-local BuildRegion = require(script.Plot.BuildRegion)
-local PlotClient = require(script.Plot.PlotClient)
-local PermissionClient = require(script.Plot.PermissionClient)
+-- Load modules
+local parentScript = script.Parent
+local BuildState = require(parentScript.BuildState)
+local BuildRegion = require(parentScript.BuildRegion)
+local PlaceMode = require(parentScript.PlaceMode)
+local RemoveMode = require(parentScript.RemoveMode)
+local CopyMode = require(parentScript.CopyMode)
+local ConfigMode = require(parentScript.ConfigMode)
+local PlotClient = require(parentScript.PlotClient)
+local BlockWireframes = require(parentScript.BlockWireframes)
+local PermissionClient = require(parentScript.PermissionClient)
 
 local GridVisualizer = BuildState.GridVisualizer
 
@@ -124,18 +46,6 @@ BuildRegion.autoDetect()
 -- Input handling
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
-
-	-- Toggle FPS counter (F3)
-	if input.KeyCode == Enum.KeyCode.F3 then
-		toggleFpsCounter()
-		return
-	end
-
-	-- Toggle Debug Profiler (F4)
-	if input.KeyCode == Enum.KeyCode.F4 then
-		DebugProfiler.toggle()
-		return
-	end
 
 	-- Toggle grid (P) - toggles plot grid, block wireframes, and preview wireframe
 	if input.KeyCode == Enum.KeyCode.P then
@@ -296,7 +206,7 @@ print("Building System loaded! (Multiplayer:", BuildState.isMultiplayer and "ENA
 print("API: _G.BuildingSystem.startPlacement(object)")
 print("API: _G.BuildingSystem.startRemoveMode()")
 print("API: _G.BuildingSystem.claimPlot(plotId)")
-print("Controls: P = Toggle Grid | X = Remove Mode | F3 = FPS | F4 = Profiler | ESC = Cancel")
+print("Controls: P = Toggle Grid | X = Remove Mode | ESC = Cancel")
 print("UI Controls (R/C/Q): Handled by GridBuilderUI")
 
 return BuildingSystem

@@ -1,11 +1,37 @@
 --[[
 	BuildMenu - Block selection menu with categories and grid
+
+	Loads pre-built BuildMenu UI from DoneScreens folder and wires up logic.
+	Features: category tabs, block grid with search, 3D previews.
+
+	Framework Integration:
+	- Uses SceneUI to load from DoneScreens/BuildMenu
+	- Uses MenuManager for registration and lifecycle
+	- Uses UIFramework for animations and effects
+
+	Scene UI Structure (in StarterGui/DoneScreens/BuildMenu):
+	- BuildMenu [Frame]
+	  - Header [Frame]
+	    - Title [TextLabel] - "Index"
+	    - CloseButton [ImageButton]
+	  - Categories [Frame]
+	    - CategoriesTitle [TextLabel] - "Types"
+	    - CatContainer [ScrollingFrame]
+	      - Category_Template [TextButton] - Hidden template
+	  - BlockGrid [Frame]
+	    - GridTitle [TextLabel]
+	    - SearchBox [TextBox]
+	    - GridScroll [ScrollingFrame]
+	      - Block_Template [Frame] - Hidden template
+	  - Legend [TextLabel]
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
+local SceneUI = UIFramework.SceneUI
 local MenuManager = UIFramework.MenuManager
+local Grid = UIFramework.Grid
 local UI = UIFramework.UIComponents
 local UIState = require(script.Parent.UIState)
 local UIHelpers = require(script.Parent.UIHelpers)
@@ -13,8 +39,37 @@ local UIHelpers = require(script.Parent.UIHelpers)
 local BuildMenu = {}
 BuildMenu.onBlockSelected = nil  -- Set by init.lua
 
--- Connection tracking for cleanup
+-- Internal state
+local state = {
+	frame = nil,          -- Cloned BuildMenu frame
+	catContainer = nil,   -- Category scroll container
+	catTemplate = nil,    -- Category button template
+	gridScroll = nil,     -- Block grid scroll
+	blockTemplate = nil,  -- Block card template
+	gridTitle = nil,      -- Grid title label
+	searchBox = nil,      -- Search text box
+	categoryButtons = {}, -- Map of categoryId -> button
+	blockCards = {},      -- Cache: templateName -> card (for reuse)
+	activeCards = {},     -- Currently visible cards
+}
+
+-- Connections for cleanup
 local connections = {}
+
+-- ============================================================================
+-- CONFIGURATION
+-- ============================================================================
+local CONFIG = {
+	-- Scene UI name (in DoneScreens folder)
+	SCENE_NAME = "BuildMenu",
+
+	-- Grid positioning (24 columns x 48 rows)
+	GRID = {
+		colSpan = 20,       -- Width in grid columns (bigger)
+		rowSpan = 34,       -- Height in grid rows (bigger)
+		bottomOffset = 10,  -- Offset from bottom in rows
+	},
+}
 
 -- ============================================================================
 -- SELECTION HIGHLIGHT
@@ -27,19 +82,17 @@ local function updateBlockCardSelection(card, isSelected)
 end
 
 local function clearBlockSelection()
-	local state = UIState.state
-	if state.selectedBlockCard then
-		updateBlockCardSelection(state.selectedBlockCard, false)
-		state.selectedBlockCard = nil
+	local uiState = UIState.state
+	if uiState.selectedBlockCard then
+		updateBlockCardSelection(uiState.selectedBlockCard, false)
+		uiState.selectedBlockCard = nil
 	end
 end
 
 local function selectBlockCard(card)
-	local state = UIState.state
-	-- Clear previous selection
+	local uiState = UIState.state
 	clearBlockSelection()
-	-- Set new selection
-	state.selectedBlockCard = card
+	uiState.selectedBlockCard = card
 	updateBlockCardSelection(card, true)
 end
 
@@ -72,33 +125,317 @@ local function collectBlocks(filterFn)
 	return blocks
 end
 
-local function displayBlocks(blocks)
-	local ui, Colors, state = UIState.ui, UIState.Colors, UIState.state
-	-- Clear card reference (cards will be destroyed anyway)
-	state.selectedBlockCard = nil
+-- Create or get cached card for a block template
+local function getOrCreateCard(data, index)
+	local TweenService = game:GetService("TweenService")
+	local templateName = data.template.Name
+	local uiState = UIState.state
 
-	for _, child in ipairs(ui.blockGridScroll:GetChildren()) do
-		if child:IsA("Frame") then child:Destroy() end
+	-- Check cache first
+	if state.blockCards[templateName] then
+		local card = state.blockCards[templateName]
+		card.LayoutOrder = index
+		card.Visible = true
+		card.Parent = state.gridScroll
+
+		-- Cancel any running tweens by creating instant tween to reset state
+		local instantTween = TweenService:Create(card, TweenInfo.new(0), {
+			BackgroundTransparency = 0
+		})
+		instantTween:Play()
+
+		-- Reset ClickArea (ensure no gray effect)
+		local clickArea = card:FindFirstChild("ClickArea", true)
+		if clickArea then
+			clickArea.BackgroundTransparency = 1
+			clickArea.AutoButtonColor = false
+		end
+
+		return card
 	end
 
-	for _, data in ipairs(blocks) do
-		local card = UI.createBlockCard({
-			template = data.template,
-			info = data.info,
-			parent = ui.blockGridScroll,
-			colors = Colors,
-			on3DPreview = UIHelpers.create3DPreview,
-			onSelect = function(template, cardRef)
-				selectBlockCard(cardRef)
-				BuildMenu.selectBlock(template)
-			end,
-		})
+	-- Re-find template if needed
+	if not state.blockTemplate or not state.blockTemplate.Parent then
+		state.blockTemplate = state.gridScroll:FindFirstChild("Block_Template")
+	end
 
-		-- Auto-highlight if this is the currently selected block
-		if state.selectedBlock and state.selectedBlock.Name == data.template.Name then
-			state.selectedBlockCard = card
-			updateBlockCardSelection(card, true)
+	if not state.blockTemplate then
+		warn("[BuildMenu] Block_Template not found")
+		return nil
+	end
+
+	-- Create new card
+	local card = state.blockTemplate:Clone()
+	if not card then return nil end
+
+	card.Name = "Block_" .. templateName
+	card.Visible = true
+	card.LayoutOrder = index
+	card.BackgroundTransparency = 0
+	card.Parent = state.gridScroll
+
+	-- Update block name
+	local nameLabel = card:FindFirstChild("BlockName", true)
+	if nameLabel then
+		nameLabel.Text = data.info.displayName
+	end
+
+	-- Update price
+	local priceLabel = card:FindFirstChild("PriceLabel", true)
+	if priceLabel then
+		priceLabel.Text = data.info.price > 0 and "$" .. data.info.price or ""
+	end
+
+	-- Update interactable icon
+	local interactableIcon = card:FindFirstChild("InteractableIcon", true)
+	if interactableIcon then
+		local isInteractable = data.template:GetAttribute("Interactable")
+		interactableIcon.Visible = isInteractable or false
+	end
+
+	-- Create 3D preview (only once per card)
+	local previewArea = card:FindFirstChild("PreviewArea")
+	if previewArea then
+		UIHelpers.create3DPreview(data.template, previewArea, UDim2.new(1, 0, 1, 0))
+	end
+
+	-- Wire click area (only once per card)
+	local clickArea = card:FindFirstChild("ClickArea", true)
+	if clickArea then
+		-- Disable Roblox's automatic button darkening effect
+		clickArea.AutoButtonColor = false
+
+		clickArea.MouseButton1Click:Connect(function()
+			selectBlockCard(card)
+			BuildMenu.selectBlock(data.template)
+		end)
+
+		clickArea.MouseEnter:Connect(function()
+			UIFramework.smoothTween(card, { BackgroundTransparency = 0.2 }):Play()
+		end)
+		clickArea.MouseLeave:Connect(function()
+			UIFramework.smoothTween(card, { BackgroundTransparency = 0 }):Play()
+		end)
+	end
+
+	-- Cache the card
+	state.blockCards[templateName] = card
+	return card
+end
+
+local function displayBlocks(blocks)
+	local Colors = UIState.Colors
+	local uiState = UIState.state
+
+	-- Clear selection reference
+	uiState.selectedBlockCard = nil
+
+	if not state.gridScroll then return end
+
+	-- Hide all currently active cards (don't destroy - just hide for reuse)
+	for _, card in pairs(state.activeCards) do
+		card.Visible = false
+		card.Parent = nil  -- Remove from layout but keep in cache
+	end
+	state.activeCards = {}
+
+	-- Show cards for current blocks
+	for i, data in ipairs(blocks) do
+		local card = getOrCreateCard(data, i)
+		if card then
+			state.activeCards[data.template.Name] = card
+
+			-- Update selection highlight
+			if uiState.selectedBlock and uiState.selectedBlock.Name == data.template.Name then
+				uiState.selectedBlockCard = card
+				updateBlockCardSelection(card, true)
+			else
+				updateBlockCardSelection(card, false)
+			end
 		end
+	end
+end
+
+-- ============================================================================
+-- WIRE UI ELEMENTS
+-- ============================================================================
+local function wireUIElements()
+	if not state.frame then return end
+
+	local Colors = UIState.Colors
+
+	-- Wire close button
+	local closeButton = SceneUI.findByPath(state.frame, "Header.CloseButton")
+	if closeButton then
+		connections.closeClick = closeButton.MouseButton1Click:Connect(function()
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playButtonClick()
+			end
+			BuildMenu.close()
+		end)
+
+		connections.closeEnter = closeButton.MouseEnter:Connect(function()
+			UIFramework.smoothTween(closeButton, { ImageTransparency = 0.3 }, 0.15):Play()
+		end)
+		connections.closeLeave = closeButton.MouseLeave:Connect(function()
+			UIFramework.smoothTween(closeButton, { ImageTransparency = 0 }, 0.15):Play()
+		end)
+	end
+
+	-- Get category container and template
+	local categories = state.frame:FindFirstChild("Categories", true)
+	if categories then
+		state.catContainer = categories:FindFirstChild("CatContainer", true)
+		if state.catContainer then
+			state.catTemplate = state.catContainer:FindFirstChild("Category_Template")
+		end
+	end
+
+	-- Get grid elements
+	local blockGrid = state.frame:FindFirstChild("BlockGrid", true)
+	if blockGrid then
+		state.gridTitle = blockGrid:FindFirstChild("GridTitle", true)
+		state.searchBox = blockGrid:FindFirstChild("SearchBox", true)
+		state.gridScroll = blockGrid:FindFirstChild("GridScroll", true)
+
+		if state.gridScroll then
+			state.blockTemplate = state.gridScroll:FindFirstChild("Block_Template")
+		end
+	end
+
+	-- Wire search box
+	if state.searchBox then
+		connections.searchBox = state.searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+			BuildMenu.performSearch(state.searchBox.Text)
+		end)
+	end
+end
+
+-- ============================================================================
+-- POPULATE CATEGORIES
+-- ============================================================================
+function BuildMenu.populateCategories()
+	if not state.catContainer then return end
+
+	local Colors = UIState.Colors
+	local BuildingConfig = UIState.BuildingConfig
+	local uiState = UIState.state
+
+	-- Re-find template if lost
+	if not state.catTemplate or not state.catTemplate.Parent then
+		state.catTemplate = state.catContainer:FindFirstChild("Category_Template")
+	end
+
+	if not state.catTemplate then
+		warn("[BuildMenu] Category_Template not found - please run BuildMenuBuilder plugin")
+		return
+	end
+
+	-- Collect existing to destroy
+	local toDestroy = {}
+	for _, child in ipairs(state.catContainer:GetChildren()) do
+		if child:IsA("TextButton") and child.Name ~= "Category_Template" then
+			table.insert(toDestroy, child)
+		end
+	end
+
+	for _, item in ipairs(toDestroy) do
+		item:Destroy()
+	end
+
+	state.categoryButtons = {}
+
+	if not BuildingConfig then return end
+
+	for _, cat in ipairs(BuildingConfig.getSortedCategories()) do
+		local isSelected = uiState.selectedCategory == cat.id
+
+		local btn = state.catTemplate:Clone()
+		if not btn then continue end
+
+		btn.Name = cat.id
+		btn.Visible = true
+		btn.Text = cat.name
+		btn.BackgroundColor3 = cat.color
+		btn.TextColor3 = isSelected and Colors.Background or Colors.TextPrimary
+		btn.BackgroundTransparency = isSelected and 0 or 0.7
+		btn.LayoutOrder = cat.order
+		btn.Parent = state.catContainer
+
+		state.categoryButtons[cat.id] = btn
+
+		btn.MouseButton1Click:Connect(function()
+			BuildMenu.selectCategory(cat.id)
+		end)
+
+		btn.MouseEnter:Connect(function()
+			if uiState.selectedCategory ~= cat.id then
+				UIFramework.smoothTween(btn, { BackgroundTransparency = 0.4 }):Play()
+			end
+		end)
+
+		btn.MouseLeave:Connect(function()
+			if uiState.selectedCategory ~= cat.id then
+				UIFramework.smoothTween(btn, { BackgroundTransparency = 0.7 }):Play()
+			end
+		end)
+	end
+end
+
+-- Reset all active card visual states (fixes transparency after close animation)
+function BuildMenu.resetCardVisuals()
+	local TweenService = game:GetService("TweenService")
+
+	for _, card in pairs(state.activeCards) do
+		if card and card.Parent then
+			-- Reset card background (close animation sets it to 1)
+			card.BackgroundTransparency = 0
+
+			-- Reset ClickArea
+			local clickArea = card:FindFirstChild("ClickArea", true)
+			if clickArea then
+				clickArea.BackgroundTransparency = 1
+				clickArea.AutoButtonColor = false
+			end
+
+			-- Reset text labels
+			local nameLabel = card:FindFirstChild("BlockName", true)
+			if nameLabel then
+				nameLabel.TextTransparency = 0
+			end
+
+			local priceLabel = card:FindFirstChild("PriceLabel", true)
+			if priceLabel then
+				priceLabel.TextTransparency = 0
+			end
+
+			-- Reset interactable icon
+			local interactableIcon = card:FindFirstChild("InteractableIcon", true)
+			if interactableIcon then
+				interactableIcon.TextTransparency = 0
+			end
+		end
+	end
+end
+
+-- Refresh category button styles (call on reopen to fix visual state)
+function BuildMenu.refreshCategoryStyles()
+	local TweenService = game:GetService("TweenService")
+	local Colors = UIState.Colors
+	local uiState = UIState.state
+
+	for catId, btn in pairs(state.categoryButtons) do
+		local isSelected = uiState.selectedCategory == catId
+
+		-- Cancel any running tweens on this button by creating instant tween
+		local instantTween = TweenService:Create(btn, TweenInfo.new(0), {
+			BackgroundTransparency = isSelected and 0 or 0.7,
+			TextTransparency = 0  -- Reset text transparency (close animation sets it to 1)
+		})
+		instantTween:Play()
+
+		-- Set colors directly (no tween needed for color)
+		btn.TextColor3 = isSelected and Colors.Background or Colors.TextPrimary
 	end
 end
 
@@ -106,164 +443,52 @@ end
 -- CREATE
 -- ============================================================================
 function BuildMenu.create()
-	local Colors, ui, state = UIState.Colors, UIState.ui, UIState.state
-	local BuildingConfig = UIState.BuildingConfig
-	local gridLayout = UIHelpers.getGridLayout()
-	local viewportSize = UIFramework.getViewportSize()
+	local Colors = UIState.Colors
+	local ui = UIState.ui
+	local uiState = UIState.state
 
-	-- Calculate initial size (position will be set by updatePosition)
-	local menuWidth = (gridLayout.buildMenu.colSpan / 24) * viewportSize.X
-	local menuHeight = (gridLayout.buildMenu.rowSpan / 48) * viewportSize.Y
-
-	local menu = UI.createPanel({
-		name = "BuildMenu",
-		size = UDim2.new(0, menuWidth, 0, menuHeight),
-		position = UDim2.new(0.5, 0, 1, 0),  -- Will be updated by updatePosition
-		bgColor = Colors.Background, transparency = 0.05,
-		cornerRadius = 14, stroke = true, strokeColor = Colors.SlotBorder, strokeWidth = 2,
-		parent = ui.screenGui,
-	})
-	menu.AnchorPoint = Vector2.new(0.5, 1)
-	menu.Visible = false
-	ui.buildMenu = menu
-
-	UIFramework.registerComponent("BuildMenu", menu)
-
-	-- Left panel (Categories)
-	local leftPanel = UI.createPanel({
-		name = "Categories",
-		size = UDim2.new(0.22, 0, 0.88, 0),
-		position = UDim2.new(0.015, 0, 0.015, 0),
-		bgColor = Colors.Panel, transparency = 0.5, cornerRadius = 10,
-		parent = menu,
-	})
-
-	UI.createLabel({
-		text = "Types", size = UDim2.new(1, 0, 0.08, 0),
-		color = Colors.TextPrimary, font = Enum.Font.GothamBold,
-		minSize = 10, maxSize = 16, parent = leftPanel,
-	})
-
-	local catContainer = Instance.new("ScrollingFrame")
-	catContainer.Name = "CatContainer"
-	catContainer.Size = UDim2.new(0.92, 0, 0.88, 0)
-	catContainer.Position = UDim2.new(0.04, 0, 0.10, 0)
-	catContainer.BackgroundTransparency = 1
-	catContainer.ScrollBarThickness = 3
-	catContainer.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	catContainer.Parent = leftPanel
-	ui.categoryContainer = catContainer
-
-	local catLayout = Instance.new("UIListLayout")
-	catLayout.Padding = UDim.new(0.02, 0)
-	catLayout.Parent = catContainer
-
-	-- Category buttons
-	if BuildingConfig then
-		ui.categoryButtons = {}
-		for _, cat in ipairs(BuildingConfig.getSortedCategories()) do
-			local isSelected = state.selectedCategory == cat.id
-			local btn = UI.createButton({
-				name = cat.id,
-				size = UDim2.new(1, 0, 0, 28),
-				bgColor = cat.color,
-				text = cat.name,
-				textColor = isSelected and Colors.Background or Colors.TextPrimary,
-				cornerRadius = 6, minSize = 9, maxSize = 13,
-				parent = catContainer,
-			})
-			btn.BackgroundTransparency = isSelected and 0 or 0.7
-			btn.LayoutOrder = cat.order
-			ui.categoryButtons[cat.id] = btn
-
-			btn.MouseButton1Click:Connect(function() BuildMenu.selectCategory(cat.id) end)
-			btn.MouseEnter:Connect(function()
-				if state.selectedCategory ~= cat.id then
-					UIFramework.smoothTween(btn, {BackgroundTransparency = 0.4}):Play()
-				end
-			end)
-			btn.MouseLeave:Connect(function()
-				if state.selectedCategory ~= cat.id then
-					UIFramework.smoothTween(btn, {BackgroundTransparency = 0.7}):Play()
-				end
-			end)
-		end
+	-- Check if scene UI exists
+	if not SceneUI.exists(CONFIG.SCENE_NAME) then
+		warn("[BuildMenu] Scene UI '" .. CONFIG.SCENE_NAME .. "' not found in DoneScreens folder")
+		warn("[BuildMenu] Please run BuildMenuBuilder plugin to generate the UI")
+		return
 	end
 
-	-- Right panel (Block Grid)
-	local rightPanel = UI.createPanel({
-		name = "BlockGrid",
-		size = UDim2.new(0.745, 0, 0.88, 0),
-		position = UDim2.new(0.245, 0, 0.015, 0),
-		bgColor = Colors.Panel, transparency = 0.5, cornerRadius = 10,
-		parent = menu,
-	})
-	ui.rightPanel = rightPanel
+	-- Clone the scene UI
+	state.frame = SceneUI.cloneAndHideOriginal(CONFIG.SCENE_NAME, ui.screenGui)
+	if not state.frame then
+		warn("[BuildMenu] Failed to clone BuildMenu")
+		return
+	end
 
-	ui.gridTitle = UI.createLabel({
-		name = "GridTitle",
-		size = UDim2.new(0.5, 0, 0.07, 0),
-		position = UDim2.new(0.02, 0, 0.01, 0),
-		text = state.selectedCategory .. "!",
-		color = Colors.TextPrimary, font = Enum.Font.GothamBold,
-		minSize = 12, maxSize = 18, parent = rightPanel,
-	})
+	-- Apply Grid positioning (bottom centered)
+	local viewportSize = UIFramework.getViewportSize()
+	local gridLayout = UIHelpers.getGridLayout()
 
-	-- Search box
-	local searchBox = Instance.new("TextBox")
-	searchBox.Name = "SearchBox"
-	searchBox.Size = UDim2.new(0.35, 0, 0.06, 0)
-	searchBox.Position = UDim2.new(0.98, 0, 0.015, 0)
-	searchBox.AnchorPoint = Vector2.new(1, 0)
-	searchBox.BackgroundColor3 = Colors.SlotBg
-	searchBox.Text = ""
-	searchBox.PlaceholderText = "Search..."
-	searchBox.PlaceholderColor3 = Colors.TextMuted
-	searchBox.TextColor3 = Colors.TextPrimary
-	searchBox.TextScaled = true
-	searchBox.Font = Enum.Font.GothamMedium
-	searchBox.Parent = rightPanel
-	UIFramework.addCorner(searchBox, 6)
-	UIFramework.addStroke(searchBox, Colors.SlotBorder, 1)
-	ui.searchBox = searchBox
+	-- Use gridLayout for sizing if available
+	local colSpan = gridLayout.buildMenu and gridLayout.buildMenu.colSpan or CONFIG.GRID.colSpan
+	local rowSpan = gridLayout.buildMenu and gridLayout.buildMenu.rowSpan or CONFIG.GRID.rowSpan
 
-	local searchConstraint = Instance.new("UITextSizeConstraint")
-	searchConstraint.MinTextSize, searchConstraint.MaxTextSize = 9, 12
-	searchConstraint.Parent = searchBox
+	local menuWidth = (colSpan / 24) * viewportSize.X
+	local menuHeight = (rowSpan / 48) * viewportSize.Y
 
-	-- Track search box connection for cleanup
-	if connections.searchBox then connections.searchBox:Disconnect() end
-	connections.searchBox = searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-		BuildMenu.performSearch(searchBox.Text)
-	end)
+	state.frame.Size = UDim2.new(0, menuWidth, 0, menuHeight)
+	state.frame.AnchorPoint = Vector2.new(0.5, 1)
 
-	-- Block grid
-	local gridScroll, gridLayoutObj = UI.createScrollGrid({
-		name = "GridScroll",
-		size = UDim2.new(0.96, 0, 0.88, 0),
-		position = UDim2.new(0.02, 0, 0.09, 0),
-		scrollBarColor = Colors.SlotBorder,
-		parent = rightPanel,
-	})
-	ui.blockGridScroll = gridScroll
-	ui.blockGridLayout = gridLayoutObj
+	-- Store reference
+	ui.buildMenu = state.frame
+	UIFramework.registerComponent("BuildMenu", state.frame)
 
-	-- Legend
-	UI.createLabel({
-		name = "Legend",
-		size = UDim2.new(0.35, 0, 0.04, 0),
-		position = UDim2.new(0.99, 0, 0.88, 0),
-		anchor = Vector2.new(1, 0),
-		text = "● Interactable  ▲ Price Exp.",
-		color = Colors.TextMuted, font = Enum.Font.Gotham,
-		alignX = Enum.TextXAlignment.Right,
-		minSize = 7, maxSize = 10, parent = menu,
-	})
+	-- Wire up all UI elements
+	wireUIElements()
 
-	-- Initialize
-	BuildMenu.populateBlockGrid()
-	UIFramework.preparePopup(menu)
+	-- Populate categories
+	BuildMenu.populateCategories()
 
+	-- Prepare popup animations
+	UIFramework.preparePopup(state.frame)
+
+	-- Listen for viewport changes (responsive)
 	UIFramework.onViewportChanged("BuildMenu", function()
 		BuildMenu.updateLayout()
 	end)
@@ -273,55 +498,77 @@ function BuildMenu.create()
 		BuildMenu.updateGridLayout()
 	end)
 
-	-- Register menu
+	-- Register with MenuManager
 	MenuManager.registerMenu({
-		id = "buildMenu", frame = menu,
+		id = "buildMenu",
+		frame = state.frame,
 		layer = MenuManager.Layer.SIDE_MENU,
 		onOpen = function()
-			state.buildMenuOpen = true
+			uiState.buildMenuOpen = true
 			BuildMenu.updatePosition()
 
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupOpen()
+			end
+
+			-- Refresh category button styles (fixes stale visual state on reopen)
+			BuildMenu.refreshCategoryStyles()
+
 			-- Auto-switch to selected block's category if one is selected
-			if state.selectedBlock then
-				local blockCategory = state.selectedBlock.Parent and state.selectedBlock.Parent.Name
-				if blockCategory and blockCategory ~= state.selectedCategory then
+			if uiState.selectedBlock then
+				local blockCategory = uiState.selectedBlock.Parent and uiState.selectedBlock.Parent.Name
+				if blockCategory and blockCategory ~= uiState.selectedCategory then
 					BuildMenu.selectCategory(blockCategory)
 				else
-					-- Refresh to show the highlight
 					BuildMenu.populateBlockGrid()
 				end
+			else
+				BuildMenu.populateBlockGrid()
 			end
+
+			-- Reset card visual states AFTER animation completes
+			-- The close animation sets all BackgroundTransparency to 1,
+			-- but dynamic cards aren't in the animation cache so we need to fix them
+			task.delay(0.25, function()
+				if uiState.buildMenuOpen then
+					BuildMenu.resetCardVisuals()
+				end
+			end)
 		end,
 		onClose = function()
-			state.buildMenuOpen = false
-			-- Don't clear selectedBlock - keep it for reopening and Copy feature
-			-- Just clear the card reference since the UI will be gone
-			state.selectedBlockCard = nil
+			uiState.buildMenuOpen = false
 
-			-- Clean up connections
-			for name, conn in pairs(connections) do
-				if conn then conn:Disconnect() end
+			if UIFramework.SoundManager then
+				UIFramework.SoundManager.playPopupClose()
 			end
-			connections = {}
 
-			-- Clean up viewport connections (3D previews)
-			UIFramework.Preview3D.cleanupConnections(state.viewportConnections)
+			-- Don't clear selectedBlock - keep it for reopening and Copy feature
+			uiState.selectedBlockCard = nil
+
+			-- Clear search
+			if state.searchBox then
+				state.searchBox.Text = ""
+			end
+
+			-- Don't clean up viewport connections - cards are cached for reuse
 		end,
 	})
 
+	-- Use MenuManager API
 	local api = MenuManager.createAPI("buildMenu")
-	BuildMenu.open, BuildMenu.close, BuildMenu.toggle, BuildMenu.isOpen = api.open, api.close, api.toggle, api.isOpen
+	BuildMenu.open = api.open
+	BuildMenu.close = api.close
+	BuildMenu.toggle = api.toggle
+	BuildMenu.isOpen = api.isOpen
+
+	print("[BuildMenu] Initialized with scene UI and framework integration")
 end
 
 -- ============================================================================
 -- LAYOUT
 -- ============================================================================
-local GRID_COLS = 24
-local GRID_ROWS = 48
-
 function BuildMenu.updatePosition()
-	local ui = UIState.ui
-	if not ui.buildMenu then return end
+	if not state.frame then return end
 
 	local gl = UIHelpers.getGridLayout()
 	local viewportSize = UIFramework.getViewportSize()
@@ -330,15 +577,18 @@ function BuildMenu.updatePosition()
 	local bottomStackHeight = UIHelpers.getBottomStackHeight(true)
 
 	-- Calculate menu size based on grid
-	local menuWidth = (gl.buildMenu.colSpan / GRID_COLS) * viewportSize.X
-	local menuHeight = (gl.buildMenu.rowSpan / GRID_ROWS) * viewportSize.Y
+	local colSpan = gl.buildMenu and gl.buildMenu.colSpan or CONFIG.GRID.colSpan
+	local rowSpan = gl.buildMenu and gl.buildMenu.rowSpan or CONFIG.GRID.rowSpan
+
+	local menuWidth = (colSpan / 24) * viewportSize.X
+	local menuHeight = (rowSpan / 48) * viewportSize.Y
 
 	-- Position above the bottom stack with elementSpacing gap
-	local elementSpacing = gl.actionButtons.elementSpacing or 12
+	local elementSpacing = (gl.actionButtons and gl.actionButtons.elementSpacing) or 12
 	local menuBottom = bottomStackHeight + elementSpacing
 
-	ui.buildMenu.Size = UDim2.new(0, menuWidth, 0, menuHeight)
-	ui.buildMenu.Position = UDim2.new(0.5, 0, 1, -menuBottom)
+	state.frame.Size = UDim2.new(0, menuWidth, 0, menuHeight)
+	state.frame.Position = UDim2.new(0.5, 0, 1, -menuBottom)
 end
 
 function BuildMenu.updateLayout()
@@ -347,45 +597,61 @@ function BuildMenu.updateLayout()
 end
 
 function BuildMenu.updateGridLayout()
-	local ui = UIState.ui
-	if not ui.blockGridLayout or not ui.rightPanel then return end
+	if not state.gridScroll then return end
 
-	local panelWidth = ui.rightPanel.AbsoluteSize.X - 16
-	local viewportSize = UIFramework.getViewportSize()
-	local dpiScale = math.clamp(viewportSize.Y / 1080, 1, 2.5)
-	local padding = math.floor(8 * dpiScale)
-	local minCell, maxCell = math.floor(70 * dpiScale), math.floor(140 * dpiScale)
+	local gridLayout = state.gridScroll:FindFirstChildOfClass("UIGridLayout")
+	if not gridLayout then return end
 
-	local columns, cellWidth = 4, 0
-	while columns >= 2 do
-		cellWidth = (panelWidth - padding * (columns - 1)) / columns
-		if cellWidth >= minCell then break end
-		columns = columns - 1
-	end
+	local blockGrid = state.frame:FindFirstChild("BlockGrid", true)
+	if not blockGrid then return end
+
+	local panelWidth = blockGrid.AbsoluteSize.X - 16
+	local panelHeight = blockGrid.AbsoluteSize.Y
+
+	-- Calculate cell size based on panel size, not screen size
+	-- Target: 3-5 columns depending on width, with consistent padding
+	local padding = 8
+	local targetColumns = math.max(2, math.min(5, math.floor(panelWidth / 90)))
+
+	-- Calculate cell width to fit target columns
+	local cellWidth = math.floor((panelWidth - padding * (targetColumns - 1)) / targetColumns)
+
+	-- Clamp cell size to reasonable bounds (relative to panel, not screen)
+	local minCell = 70
+	local maxCell = 130
 	cellWidth = math.clamp(cellWidth, minCell, maxCell)
 
-	ui.blockGridLayout.CellSize = UDim2.new(0, cellWidth, 0, cellWidth * 1.2)
-	ui.blockGridLayout.CellPadding = UDim2.new(0, padding, 0, padding)
+	-- Recalculate columns based on actual cell width
+	local actualColumns = math.floor((panelWidth + padding) / (cellWidth + padding))
+	if actualColumns < 2 then actualColumns = 2 end
+
+	-- Final cell width to fill space evenly
+	cellWidth = math.floor((panelWidth - padding * (actualColumns - 1)) / actualColumns)
+
+	gridLayout.CellSize = UDim2.new(0, cellWidth, 0, cellWidth * 1.2)
+	gridLayout.CellPadding = UDim2.new(0, padding, 0, padding)
 end
 
 -- ============================================================================
 -- ACTIONS
 -- ============================================================================
 function BuildMenu.selectCategory(categoryId)
-	local Colors, ui, state = UIState.Colors, UIState.ui, UIState.state
-	if ui.searchBox then ui.searchBox.Text = "" end
-	state.searchQuery = nil
+	local Colors = UIState.Colors
+	local uiState = UIState.state
 
-	local prevBtn = ui.categoryButtons and ui.categoryButtons[state.selectedCategory]
+	if state.searchBox then state.searchBox.Text = "" end
+	uiState.searchQuery = nil
+
+	local prevBtn = state.categoryButtons[uiState.selectedCategory]
 	if prevBtn then
-		UIFramework.smoothTween(prevBtn, {BackgroundTransparency = 0.7}):Play()
+		UIFramework.smoothTween(prevBtn, { BackgroundTransparency = 0.7 }):Play()
 		prevBtn.TextColor3 = Colors.TextPrimary
 	end
 
-	state.selectedCategory = categoryId
-	local btn = ui.categoryButtons and ui.categoryButtons[categoryId]
+	uiState.selectedCategory = categoryId
+	local btn = state.categoryButtons[categoryId]
 	if btn then
-		UIFramework.smoothTween(btn, {BackgroundTransparency = 0}):Play()
+		UIFramework.smoothTween(btn, { BackgroundTransparency = 0 }):Play()
 		btn.TextColor3 = Colors.Background
 	end
 
@@ -403,29 +669,55 @@ function BuildMenu.getSelectedBlock()
 end
 
 function BuildMenu.populateBlockGrid()
-	local state, ui = UIState.state, UIState.ui
-	local blocks = collectBlocks(function(_, _, cat) return cat == state.selectedCategory end)
+	local uiState = UIState.state
+	local blocks = collectBlocks(function(_, _, cat) return cat == uiState.selectedCategory end)
 	displayBlocks(blocks)
-	ui.gridTitle.Text = state.selectedCategory .. "!"
+
+	if state.gridTitle then
+		state.gridTitle.Text = uiState.selectedCategory .. "!"
+	end
 end
 
 function BuildMenu.performSearch(query)
-	local state, ui = UIState.state, UIState.ui
+	local uiState = UIState.state
 	query = string.lower(query:match("^%s*(.-)%s*$") or "")
 
 	if query == "" then
-		state.searchQuery = nil
+		uiState.searchQuery = nil
 		BuildMenu.populateBlockGrid()
 		return
 	end
 
-	state.searchQuery = query
+	uiState.searchQuery = query
 	local blocks = collectBlocks(function(obj, info)
 		local n1, n2 = string.lower(info.displayName), string.lower(obj.Name)
 		return n1:find(query, 1, true) or n2:find(query, 1, true)
 	end)
 	displayBlocks(blocks)
-	ui.gridTitle.Text = "Results: " .. #blocks
+
+	if state.gridTitle then
+		state.gridTitle.Text = "Results: " .. #blocks
+	end
+end
+
+-- ============================================================================
+-- CLEANUP
+-- ============================================================================
+function BuildMenu.cleanup()
+	for name, conn in pairs(connections) do
+		if conn and typeof(conn) == "RBXScriptConnection" then
+			conn:Disconnect()
+		end
+	end
+	connections = {}
+
+	-- Clean up cached cards and their viewport connections
+	UIFramework.Preview3D.cleanupConnections(UIState.state.viewportConnections)
+	for _, card in pairs(state.blockCards) do
+		card:Destroy()
+	end
+	state.blockCards = {}
+	state.activeCards = {}
 end
 
 return BuildMenu
