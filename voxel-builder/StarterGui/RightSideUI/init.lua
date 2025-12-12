@@ -14,18 +14,26 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
 local MenuManager = UIFramework.MenuManager
 
--- Import right-side components (script.Parent = RightSideUI folder)
+-- Import right-side components (organized by category)
 local RightMenuBar = require(script.Parent.RightMenuBar)
-local SaveMenu = require(script.Parent.SaveMenu)
-local ManageMenu = require(script.Parent.ManageMenu)
-local CurrencyDisplay = require(script.Parent.CurrencyDisplay)
-local PlotBoardClient = require(script.Parent.PlotBoardClient)
-local LoyaltyMenu = require(script.Parent.LoyaltyMenu)
-local StoreMenu = require(script.Parent.StoreMenu)
-local SpinsMenu = require(script.Parent.SpinsMenu)
-local SettingsMenu = require(script.Parent.SettingsMenu)
-local SabotageMenu = require(script.Parent.SabotageMenu)
-local AssetsMenu = require(script.Parent.AssetsMenu)
+
+-- Core components
+local CurrencyDisplay = require(script.Parent.Core.CurrencyDisplay)
+
+-- Player menus
+local AssetsMenu = require(script.Parent.Player.AssetsMenu)
+local ManageMenu = require(script.Parent.Player.ManageMenu)
+local SaveMenu = require(script.Parent.Player.SaveMenu)
+
+-- Shop menus
+local SabotageMenu = require(script.Parent.Shop.SabotageMenu)
+local SpinsMenu = require(script.Parent.Shop.SpinsMenu)
+local StoreMenu = require(script.Parent.Shop.StoreMenu)
+
+-- System menus
+local LoyaltyMenu = require(script.Parent.System.LoyaltyMenu)
+local PlotBoardClient = require(script.Parent.System.PlotBoardClient)
+local SettingsMenu = require(script.Parent.System.SettingsMenu)
 
 local RightSideUI = {}
 

@@ -384,8 +384,6 @@ end
 
 -- Reset all active card visual states (fixes transparency after close animation)
 function BuildMenu.resetCardVisuals()
-	local TweenService = game:GetService("TweenService")
-
 	for _, card in pairs(state.activeCards) do
 		if card and card.Parent then
 			-- Reset card background (close animation sets it to 1)
@@ -396,6 +394,17 @@ function BuildMenu.resetCardVisuals()
 			if clickArea then
 				clickArea.BackgroundTransparency = 1
 				clickArea.AutoButtonColor = false
+			end
+
+			-- Reset PreviewArea and ViewportFrame (3D preview)
+			local previewArea = card:FindFirstChild("PreviewArea", true)
+			if previewArea then
+				previewArea.BackgroundTransparency = 1
+				-- Reset ViewportFrame inside (close animation sets ImageTransparency to 1)
+				local viewport = previewArea:FindFirstChildOfClass("ViewportFrame")
+				if viewport then
+					viewport.ImageTransparency = 0
+				end
 			end
 
 			-- Reset text labels
@@ -413,6 +422,20 @@ function BuildMenu.resetCardVisuals()
 			local interactableIcon = card:FindFirstChild("InteractableIcon", true)
 			if interactableIcon then
 				interactableIcon.TextTransparency = 0
+			end
+
+			-- Reset UIStrokes (close animation sets them to transparent)
+			-- BUT skip SelectionStroke - it should stay hidden unless selected
+			for _, child in ipairs(card:GetDescendants()) do
+				if child:IsA("UIStroke") and child.Name ~= "SelectionStroke" then
+					child.Transparency = 0
+				end
+			end
+
+			-- Reset SelectionStroke to hidden (will be shown only for selected card)
+			local selectionStroke = card:FindFirstChild("SelectionStroke")
+			if selectionStroke then
+				selectionStroke.Transparency = 1
 			end
 		end
 	end
@@ -532,6 +555,22 @@ function BuildMenu.create()
 			task.delay(0.25, function()
 				if uiState.buildMenuOpen then
 					BuildMenu.resetCardVisuals()
+					-- Re-apply selection to selected card
+					if uiState.selectedBlockCard and uiState.selectedBlockCard.Parent then
+						local stroke = uiState.selectedBlockCard:FindFirstChild("SelectionStroke")
+						if stroke then
+							stroke.Transparency = 0
+						end
+					end
+					-- Also refresh category styles again after animation
+					BuildMenu.refreshCategoryStyles()
+					-- Restore scroll bar thickness (hidden on close)
+					if state.catContainer then
+						state.catContainer.ScrollBarThickness = 3
+					end
+					if state.gridScroll then
+						state.gridScroll.ScrollBarThickness = 4
+					end
 				end
 			end)
 		end,
@@ -548,6 +587,14 @@ function BuildMenu.create()
 			-- Clear search
 			if state.searchBox then
 				state.searchBox.Text = ""
+			end
+
+			-- Hide scroll bars immediately (close animation might not hide them fast enough)
+			if state.catContainer then
+				state.catContainer.ScrollBarThickness = 0
+			end
+			if state.gridScroll then
+				state.gridScroll.ScrollBarThickness = 0
 			end
 
 			-- Don't clean up viewport connections - cards are cached for reuse

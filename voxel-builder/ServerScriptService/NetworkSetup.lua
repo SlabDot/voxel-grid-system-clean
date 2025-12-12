@@ -159,6 +159,49 @@ createRemoteEvent("DebugDataStoreEvent")
 -- Client -> Server: Toggle debug panel listener
 createRemoteEvent("DebugToggleListener")
 
+-- ==================== REWARDS SYSTEM EVENTS ====================
+-- Client -> Server: Get player's reward tracking data
+createRemoteFunction("GetRewardData")
+
+-- Client -> Server: Claim daily reward
+createRemoteFunction("ClaimDailyReward")
+
+-- Client -> Server: Claim playtime reward at index
+createRemoteFunction("ClaimPlaytimeReward")
+
+-- Client -> Server: Spin the wheel (useFree = true/false)
+createRemoteFunction("SpinWheel")
+
+-- Client -> Server: Buy item with in-game currency
+createRemoteFunction("BuyCurrencyItem")
+
+-- Client -> Server: Prompt Robux purchase
+createRemoteFunction("PromptRobuxPurchase")
+
+-- Server -> Client: Reward data changed notification
+createRemoteEvent("RewardDataChanged")
+
+-- ==================== INVENTORY SYSTEM EVENTS ====================
+-- Client -> Server: Get player's inventory data
+createRemoteFunction("GetInventory")
+
+-- Client -> Server: Equip item to toolbar or character slot
+-- (itemId, slotType: "toolbar"|"hat"|"accessory", slotIndex for toolbar)
+createRemoteFunction("EquipItem")
+
+-- Client -> Server: Unequip item from slot
+-- (slotType: "toolbar"|"hat"|"accessory", slotIndex for toolbar)
+createRemoteFunction("UnequipItem")
+
+-- Client -> Server: Purchase item with coins/diamonds
+createRemoteFunction("PurchaseItem")
+
+-- Server -> Client: Inventory changed notification
+createRemoteEvent("InventoryChanged")
+
+-- Client -> Server: Use equipped item (toolbar slot 4-9)
+createRemoteEvent("UseItem")
+
 print("[NetworkSetup] Remote events and functions created successfully!")
 print("Available Remotes:")
 for _, remote in ipairs(remotesFolder:GetChildren()) do

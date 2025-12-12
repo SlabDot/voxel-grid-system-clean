@@ -40,6 +40,9 @@ local ActionButtons = require(script.Parent.ActionButtons)
 -- Right Side UI module (script.Parent = GridBuilderUI, script.Parent.Parent = StarterGui)
 local RightSideUI = require(script.Parent.Parent.RightSideUI.Init)
 
+-- Top HUD module (Daily Rewards, Playtime Rewards)
+local TopHUD = require(script.Parent.Parent.TopHUD.Init)
+
 -- ============================================================================
 -- WAIT FOR DEPENDENCIES
 -- ============================================================================
@@ -316,6 +319,9 @@ local function initialize()
 
 	-- Initialize Right Side UI - pass UIState
 	RightSideUI.initialize(UIState)
+
+	-- Initialize Top HUD - pass UIState
+	TopHUD.initialize(UIState)
 
 	-- Connect input handler
 	UserInputService.InputBegan:Connect(handleInput)

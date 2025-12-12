@@ -219,6 +219,28 @@ function UIFramework.createFocusMode(popupFrame, screenGui)
 		focusOverlayRefCount = 0
 	end
 
+	-- Ensure popup frame appears ABOVE the overlay
+	local function boostZIndex(element)
+		if element:IsA("GuiObject") then
+			-- Only boost if not already boosted (check if < 100)
+			if element.ZIndex < 100 then
+				element.ZIndex = element.ZIndex + 100
+			end
+		end
+	end
+
+	if popupFrame then
+		boostZIndex(popupFrame)
+		-- Boost all existing descendants
+		for _, descendant in ipairs(popupFrame:GetDescendants()) do
+			boostZIndex(descendant)
+		end
+		-- Also boost any future descendants (dynamic content)
+		popupFrame.DescendantAdded:Connect(function(descendant)
+			boostZIndex(descendant)
+		end)
+	end
+
 	local api = {}
 	local isShowing = false
 
