@@ -139,12 +139,131 @@ local function processReceipt(receiptInfo)
 end
 
 -- ============================================================================
+-- IN-GAME CURRENCY PURCHASES
+-- ============================================================================
+
+-- Buy an item with in-game currency (coins or diamonds)
+function PurchaseHandler.buyCurrencyItem(player, itemId)
+	local item = RewardsConfig.getCurrencyItem(itemId)
+	if not item then
+		return false, "Item not found"
+	end
+
+	-- Check player has enough currency
+	local stats = PlayerStatsManager.getStats(player)
+
+	local coinCost = item.coins or 0
+	local diamondCost = item.diamonds or 0
+
+	if coinCost > 0 and stats.coins < coinCost then
+		return false, "Not enough coins! Need " .. coinCost
+	end
+
+	if diamondCost > 0 and stats.diamonds < diamondCost then
+		return false, "Not enough diamonds! Need " .. diamondCost
+	end
+
+	-- Deduct currency
+	if coinCost > 0 then
+		PlayerStatsManager.addCoins(player, -coinCost)
+	end
+	if diamondCost > 0 then
+		PlayerStatsManager.addDiamonds(player, -diamondCost)
+	end
+
+	-- Grant the item
+	if item.spinsGranted and item.spinsGranted > 0 then
+		local RewardsHandler = require(DataManagerFolder.RewardsHandler)
+		RewardsHandler.addSpins(player, item.spinsGranted)
+		print("[PurchaseHandler]", player.Name, "bought", item.spinsGranted, "spins for", coinCost, "coins /", diamondCost, "diamonds")
+	end
+
+	-- Fire stats update to client
+	local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local StatsUpdated = Remotes and Remotes:FindFirstChild("StatsUpdated")
+	if StatsUpdated then
+		StatsUpdated:FireClient(player, PlayerStatsManager.getStats(player))
+	end
+
+	return true, "Purchased " .. (item.name or itemId) .. "!"
+end
+
+-- ============================================================================
+-- FAKE ROBUX PURCHASE (for testing - grants items without real payment)
+-- ============================================================================
+
+function PurchaseHandler.fakePurchaseRobuxProduct(player, productStringId)
+	print("[PurchaseHandler] Attempting fake purchase for:", productStringId)
+
+	local product = RewardsConfig.getRobuxProductById(productStringId)
+	if not product then
+		-- Debug: list available products
+		print("[PurchaseHandler] Available products:")
+		for _, p in ipairs(RewardsConfig.robuxProducts) do
+			print("  -", p.id)
+		end
+		return false, "Product not found: " .. tostring(productStringId)
+	end
+
+	-- Grant the product directly (fake purchase for testing)
+	local granted = false
+
+	if product.special then
+		granted = grantSpecialProduct(player, product)
+	else
+		granted = grantCurrencyProduct(player, product)
+	end
+
+	if granted then
+		print("[PurchaseHandler] FAKE PURCHASE:", player.Name, "got", product.name or product.id)
+
+		-- Fire stats update to client
+		local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local StatsUpdated = Remotes and Remotes:FindFirstChild("StatsUpdated")
+		if StatsUpdated then
+			StatsUpdated:FireClient(player, PlayerStatsManager.getStats(player))
+		end
+
+		return true, "Purchased " .. (product.name or product.id) .. "!"
+	else
+		return false, "Failed to grant product"
+	end
+end
+
+-- ============================================================================
 -- INITIALIZATION
 -- ============================================================================
 
 function PurchaseHandler.init()
 	-- Set up receipt processing
 	MarketplaceService.ProcessReceipt = processReceipt
+
+	-- Set up remote handlers
+	local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+
+	-- BuyCurrencyItem - purchase with in-game currency
+	local BuyCurrencyItem = Remotes:FindFirstChild("BuyCurrencyItem")
+	if BuyCurrencyItem then
+		BuyCurrencyItem.OnServerInvoke = function(player, itemId)
+			if type(itemId) ~= "string" then
+				return false, "Invalid item ID"
+			end
+			return PurchaseHandler.buyCurrencyItem(player, itemId)
+		end
+	end
+
+	-- PromptRobuxPurchase - for now, fake purchase (grants immediately)
+	local PromptRobuxPurchase = Remotes:FindFirstChild("PromptRobuxPurchase")
+	if PromptRobuxPurchase then
+		PromptRobuxPurchase.OnServerInvoke = function(player, productStringId)
+			if type(productStringId) ~= "string" then
+				return false, "Invalid product ID"
+			end
+			-- TODO: Replace with real MarketplaceService prompt when product IDs are set
+			-- For now, grant directly for testing
+			return PurchaseHandler.fakePurchaseRobuxProduct(player, productStringId)
+		end
+	end
 
 	-- Clean up processed receipts periodically (keep memory clean)
 	task.spawn(function()
