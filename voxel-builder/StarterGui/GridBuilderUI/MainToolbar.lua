@@ -6,6 +6,8 @@
 	- Tool name inside the circle (below icon)
 	- Number badge for keyboard shortcuts
 	- Bubble selection animations
+	- Slots 1-3: Build tools (Build/Delete/Config)
+	- Slots 4-9: Equipped items from inventory
 ]]
 
 local TweenService = game:GetService("TweenService")
@@ -15,17 +17,35 @@ local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
 local UIState = require(script.Parent.UIState)
 local UIHelpers = require(script.Parent.UIHelpers)
 
+-- Load ItemsConfig for rarity colors
+local ItemsConfig = nil
+local function getItemsConfig()
+	if not ItemsConfig then
+		ItemsConfig = require(ReplicatedStorage:WaitForChild("BuildingConfig"):WaitForChild("ItemsConfig"))
+	end
+	return ItemsConfig
+end
+
 local MainToolbar = {}
 
 MainToolbar.onToolSelected = nil  -- Set by init.lua
+MainToolbar.onItemUsed = nil      -- Callback when item in slots 4-9 is used
 
 local isAnimating = false
 local toolSlots = {}
+
+-- Remotes for inventory
+local Remotes = nil
+local GetInventory = nil
+local InventoryChanged = nil
+local UseItem = nil
 
 -- ============================================================================
 -- CONSTANTS
 -- ============================================================================
 local GRID_ROWS = 48          -- Total grid rows
+local BUTTON_GAP = 8          -- Gap between buttons in pixels
+
 -- Helper to get current button size from grid
 local function getButtonSize()
 	local gridLayout = UIHelpers.getGridLayout()
@@ -60,16 +80,63 @@ function MainToolbar.create()
 	layout.Parent = toolbar
 	ui.toolbarLayout = layout
 
-	-- Initialize with default tools
-	MainToolbar.setTools(UIFramework.getDefaultTools(Colors))
+	-- Initialize with default tools + empty item slots
+	MainToolbar.initializeToolsWithItems(Colors)
 
 	-- Listen for viewport changes
 	UIFramework.onViewportChanged("MainToolbar", function()
 		MainToolbar.updateLayout()
 	end)
 
+	-- Setup inventory remotes
+	task.spawn(function()
+		Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+		if Remotes then
+			GetInventory = Remotes:FindFirstChild("GetInventory")
+			InventoryChanged = Remotes:FindFirstChild("InventoryChanged")
+			UseItem = Remotes:FindFirstChild("UseItem")
+
+			-- Listen for inventory changes
+			if InventoryChanged then
+				InventoryChanged.OnClientEvent:Connect(function(inventory)
+					MainToolbar.updateItemSlots(inventory)
+				end)
+			end
+
+			-- Load initial inventory
+			if GetInventory then
+				local inventory = GetInventory:InvokeServer()
+				if inventory then
+					MainToolbar.updateItemSlots(inventory)
+				end
+			end
+		end
+	end)
+
 	-- Initial layout
 	task.defer(MainToolbar.updateLayout)
+end
+
+-- ============================================================================
+-- INITIALIZE TOOLS WITH ITEM SLOTS
+-- ============================================================================
+function MainToolbar.initializeToolsWithItems(Colors)
+	local tools = UIFramework.getDefaultTools(Colors)
+
+	-- Add empty item slots for positions 4-9
+	for i = 4, 9 do
+		table.insert(tools, {
+			id = "item_slot_" .. i,
+			name = "Empty",
+			icon = "",
+			color = Color3.fromRGB(80, 80, 90),
+			key = tostring(i),
+			isItemSlot = true,
+			slotIndex = i,
+		})
+	end
+
+	MainToolbar.setTools(tools)
 end
 
 -- ============================================================================
@@ -231,10 +298,17 @@ function MainToolbar.createSlot(tool, index)
 		end
 	end)
 
-	-- Click handler
+	-- Click handler - different behavior for item slots
 	button.MouseButton1Click:Connect(function()
-		UIFramework.playRippleEffect(button, tool.color, 0.35)
-		MainToolbar.selectTool(tool.id)
+		UIFramework.playRippleEffect(button, slotData.tool.color, 0.35)
+
+		if slotData.tool.isItemSlot then
+			-- Item slot (4-9) - use the item
+			MainToolbar.useItemSlot(slotData.tool.slotIndex)
+		else
+			-- Build tool (1-3) - select the tool
+			MainToolbar.selectTool(slotData.tool.id)
+		end
 	end)
 
 	return slotData
@@ -383,6 +457,161 @@ function MainToolbar.deselectTool()
 		isAnimating = false
 		if MainToolbar.onToolSelected then
 			MainToolbar.onToolSelected(nil)
+		end
+	end
+end
+
+-- ============================================================================
+-- UPDATE ITEM SLOTS FROM INVENTORY
+-- ============================================================================
+function MainToolbar.updateItemSlots(inventory)
+	if not inventory or not inventory.toolbar then return end
+
+	local config = getItemsConfig()
+	if not config then return end
+
+	local Colors = UIState.Colors
+
+	-- Update slots 4-9
+	for i = 4, 9 do
+		local slotKey = tostring(i)
+		local itemId = inventory.toolbar[slotKey]
+
+		-- Find the slot data for this index
+		local slotData = nil
+		for _, slot in ipairs(toolSlots) do
+			if slot.tool.slotIndex == i then
+				slotData = slot
+				break
+			end
+		end
+
+		if slotData then
+			local button = slotData.button
+			local iconLabel = slotData.icon
+			local nameLabel = slotData.nameLabel
+			local badge = slotData.badge
+
+			if itemId then
+				-- Item is equipped
+				local item = config.getItem(itemId)
+				if item then
+					local rarity = config.getRarity(item.rarity)
+					local itemColor = rarity and rarity.color or Colors.ConfigTool
+
+					-- Update tool data
+					slotData.tool.id = "item_" .. itemId
+					slotData.tool.name = item.name
+					slotData.tool.icon = item.icon
+					slotData.tool.color = itemColor
+					slotData.tool.itemId = itemId
+					slotData.tool.itemData = item
+
+					-- Update visuals
+					if iconLabel then
+						if iconLabel:IsA("TextLabel") then
+							iconLabel.Text = item.icon or "?"
+							iconLabel.TextColor3 = itemColor
+						end
+					end
+					if nameLabel then
+						-- Truncate name if too long
+						local displayName = #item.name > 8 and item.name:sub(1, 7) .. "." or item.name
+						nameLabel.Text = displayName
+						nameLabel.TextColor3 = Colors.TextSecondary
+					end
+					if badge then
+						badge.BackgroundColor3 = itemColor
+					end
+
+					-- Update button appearance
+					button.BackgroundColor3 = Colors.Panel
+
+					-- Update stroke to show equipped
+					local stroke = slotData.stroke
+					if stroke then
+						stroke.Color = itemColor
+						stroke.Transparency = 0.5
+					end
+				end
+			else
+				-- Slot is empty
+				slotData.tool.id = "item_slot_" .. i
+				slotData.tool.name = "Empty"
+				slotData.tool.icon = ""
+				slotData.tool.color = Color3.fromRGB(80, 80, 90)
+				slotData.tool.itemId = nil
+				slotData.tool.itemData = nil
+
+				-- Update visuals
+				if iconLabel then
+					if iconLabel:IsA("TextLabel") then
+						iconLabel.Text = ""
+						iconLabel.TextColor3 = Color3.fromRGB(80, 80, 90)
+					end
+				end
+				if nameLabel then
+					nameLabel.Text = "Empty"
+					nameLabel.TextColor3 = Color3.fromRGB(100, 100, 110)
+				end
+				if badge then
+					badge.BackgroundColor3 = Color3.fromRGB(80, 80, 90)
+				end
+
+				-- Reset button appearance
+				button.BackgroundColor3 = Colors.Panel
+
+				-- Reset stroke
+				local stroke = slotData.stroke
+				if stroke then
+					stroke.Color = Colors.SlotBorder
+					stroke.Transparency = 0
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- USE ITEM (for item slots 4-9)
+-- ============================================================================
+function MainToolbar.useItemSlot(slotIndex)
+	-- Find the slot
+	local slotData = nil
+	for _, slot in ipairs(toolSlots) do
+		if slot.tool.slotIndex == slotIndex then
+			slotData = slot
+			break
+		end
+	end
+
+	if not slotData or not slotData.tool.itemId then
+		-- Empty slot - maybe show toast or open inventory
+		if UIFramework.Toast then
+			UIFramework.Toast.info("Empty slot - equip an item first!")
+		end
+		return
+	end
+
+	-- Fire UseItem remote
+	if UseItem then
+		UseItem:FireServer(slotIndex)
+	end
+
+	-- Callback
+	if MainToolbar.onItemUsed then
+		MainToolbar.onItemUsed(slotIndex, slotData.tool.itemData)
+	end
+end
+
+-- ============================================================================
+-- REFRESH INVENTORY
+-- ============================================================================
+function MainToolbar.refreshInventory()
+	if GetInventory then
+		local inventory = GetInventory:InvokeServer()
+		if inventory then
+			MainToolbar.updateItemSlots(inventory)
 		end
 	end
 end

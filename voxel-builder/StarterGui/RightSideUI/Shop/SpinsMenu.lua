@@ -28,6 +28,16 @@ local Toast = UIFramework.Toast
 local Theme = UIFramework.Theme
 local Grid = UIFramework.Grid
 
+-- Load rewards config
+local RewardsConfig = require(ReplicatedStorage:WaitForChild("BuildingConfig"):WaitForChild("RewardsConfig"))
+
+-- Remotes (set during create)
+local Remotes = nil
+local GetRewardData = nil
+local SpinWheelRemote = nil
+local BuyCurrencyItem = nil
+local RewardDataChanged = nil
+
 local SpinsMenu = {}
 
 -- UIState is passed during create()
@@ -35,11 +45,12 @@ local UIState = nil
 
 -- Internal state
 local state = {
-	spins = 3,           -- Current spin count (start with 3 for testing)
-	isSpinning = false,  -- Prevent multiple spins
-	frame = nil,         -- Cloned SpinWheel frame
-	wheelMain = nil,     -- Reference to spinning wheel part
-	focusMode = nil,     -- Focus mode (background + zoom) from UIFramework
+	spins = 0,              -- Current spin count
+	lastFreeSpin = 0,       -- Timestamp of last free spin
+	isSpinning = false,     -- Prevent multiple spins
+	frame = nil,            -- Cloned SpinWheel frame
+	wheelMain = nil,        -- Reference to spinning wheel part
+	focusMode = nil,        -- Focus mode (background + zoom) from UIFramework
 }
 
 -- Connections for cleanup
@@ -68,54 +79,42 @@ local CONFIG = {
 	SPIN_ROTATIONS = 4,     -- How many full rotations before landing
 	SPIN_EASING = Enum.EasingStyle.Quart,
 
-	-- Prize slots (6 slots, 60° each)
-	-- Slot 0 = top (0°), slot 1 = 60°, etc.
-	-- The wheel rotates, so to land on slot N, we rotate to align slot N with the selector
-	PRIZES = {
-		{ slotIndex = 0, name = "Common",    chance = 40,  color = "Purple", degrees = 0 },
-		{ slotIndex = 1, name = "Uncommon",  chance = 25,  color = "Cyan",   degrees = 60 },
-		{ slotIndex = 2, name = "Rare",      chance = 20,  color = "Orange", degrees = 120 },
-		{ slotIndex = 3, name = "Epic",      chance = 10,  color = "Purple", degrees = 180 },
-		{ slotIndex = 4, name = "Legendary", chance = 4,   color = "Cyan",   degrees = 240 },
-		{ slotIndex = 5, name = "Jackpot",   chance = 1,   color = "Orange", degrees = 300 },
-	},
+	-- Prize slots (6 slots, 60° each) - colors map to wheel UI
+	-- Loaded from RewardsConfig
+	PRIZE_COLORS = { "Purple", "Cyan", "Orange", "Purple", "Cyan", "Orange" },
 }
 
 -- ============================================================================
--- PRIZE SELECTION (Weighted Random)
+-- PRIZE ROTATION HELPERS
 -- ============================================================================
-local function selectPrize()
-	-- Calculate total weight
-	local totalWeight = 0
-	for _, prize in ipairs(CONFIG.PRIZES) do
-		totalWeight = totalWeight + prize.chance
-	end
+-- Calculate the target rotation to land on a specific prize index (1-6)
+local function getTargetRotation(prizeIndex)
+	-- Each slot is 60 degrees (6 slots)
+	-- Prize index 1 = slot 0 at 0°, prize index 2 = slot 1 at 60°, etc.
+	local slotDegrees = ((prizeIndex - 1) % 6) * 60
 
-	-- Random selection
-	local roll = math.random() * totalWeight
-	local cumulative = 0
-
-	for _, prize in ipairs(CONFIG.PRIZES) do
-		cumulative = cumulative + prize.chance
-		if roll <= cumulative then
-			return prize
-		end
-	end
-
-	-- Fallback to first prize
-	return CONFIG.PRIZES[1]
-end
-
--- Calculate the target rotation to land on a specific prize
-local function getTargetRotation(prize)
-	-- The selector is at the top (0°)
 	-- Add some randomness within the slot (±20° within the 60° slot)
 	local slotOffset = math.random(-20, 20)
 
 	-- Target is the opposite of the slot's position (to bring it to top)
-	local targetDegrees = (360 - prize.degrees + slotOffset) % 360
+	local targetDegrees = (360 - slotDegrees + slotOffset) % 360
 
 	return targetDegrees
+end
+
+-- Check if free spin is available
+local function canUseFreeeSpin()
+	local now = os.time()
+	local cooldown = RewardsConfig.spins.freeSpinCooldown or 3600
+	return (now - state.lastFreeSpin) >= cooldown
+end
+
+-- Get time until next free spin
+local function getFreeeSpinCooldownRemaining()
+	local now = os.time()
+	local cooldown = RewardsConfig.spins.freeSpinCooldown or 3600
+	local remaining = cooldown - (now - state.lastFreeSpin)
+	return math.max(0, remaining)
 end
 
 -- ============================================================================
@@ -240,35 +239,62 @@ end
 -- ============================================================================
 local function showBuyPrompt()
 	-- Show toast with action to buy spins
-	-- Toast.showWithAction(message, toastType, actionText, actionCallback, duration)
-	Toast.showWithAction("No spins! Buy some?", "warning", "Buy x3", function()
-		SpinsMenu._purchaseSpins(3)
+	Toast.showWithAction("No spins! Buy some?", "warning", "Buy x1", function()
+		SpinsMenu._purchaseSpins("spin_1")
 	end, 4)
 end
 
-local function doSpin()
+local function doSpin(useFree)
 	if state.isSpinning then
 		Toast.info("Already spinning!", 1)
 		return
 	end
 
-	if state.spins <= 0 then
-		showBuyPrompt()
+	-- Check if using free spin
+	if useFree then
+		if not canUseFreeeSpin() then
+			local remaining = getFreeeSpinCooldownRemaining()
+			local mins = math.ceil(remaining / 60)
+			Toast.info("Free spin in " .. mins .. " min", 2)
+			return
+		end
+	else
+		if state.spins <= 0 then
+			showBuyPrompt()
+			return
+		end
+	end
+
+	if not SpinWheelRemote then
+		Toast.error("Server not ready")
 		return
 	end
 
 	state.isSpinning = true
-	state.spins = state.spins - 1
-	SpinsMenu.updateSpinCount()
 
 	-- Play spin start sound
 	if UIFramework.SoundManager then
 		UIFramework.SoundManager.playSpinStart()
 	end
 
-	-- Select prize (in production, this should come from server)
-	local prize = selectPrize()
-	local targetDegrees = getTargetRotation(prize)
+	-- Call server to spin (server determines prize)
+	local success, message, rewards, prizeIndex, prize = SpinWheelRemote:InvokeServer(useFree)
+
+	if not success then
+		state.isSpinning = false
+		Toast.info(message or "Spin failed")
+		return
+	end
+
+	-- Update local state
+	if rewards then
+		state.spins = rewards.spins or state.spins
+		state.lastFreeSpin = rewards.lastFreeSpin or state.lastFreeSpin
+	end
+	SpinsMenu.updateSpinCount()
+
+	-- Calculate target rotation for server-determined prize
+	local targetDegrees = getTargetRotation(prizeIndex)
 
 	-- Play spin animation
 	local spinTween = SceneUI.spinTo(state.wheelMain, targetDegrees, {
@@ -286,14 +312,15 @@ local function doSpin()
 				UIFramework.SoundManager.playSpinWin()
 			end
 
-			-- Show win popup with prize name
-			showWinPopup(prize.name)
-
-			-- TODO: Award prize via server
-			-- local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
-			-- if Remotes and Remotes:FindFirstChild("ClaimSpinPrize") then
-			--     Remotes.ClaimSpinPrize:FireServer(prize.slotIndex)
-			-- end
+			-- Show win popup with prize details
+			local rewardText = prize.name
+			if prize.coins and prize.coins > 0 then
+				rewardText = rewardText .. "\n+" .. prize.coins .. " coins"
+			end
+			if prize.diamonds and prize.diamonds > 0 then
+				rewardText = rewardText .. "\n+" .. prize.diamonds .. " diamonds"
+			end
+			showWinPopup(rewardText)
 		end,
 	})
 
@@ -303,14 +330,33 @@ end
 -- ============================================================================
 -- PURCHASE LOGIC
 -- ============================================================================
-function SpinsMenu._purchaseSpins(amount)
-	-- TODO: Integrate with Roblox MarketplaceService
-	-- For now, give free spins for testing
-	state.spins = state.spins + amount
-	SpinsMenu.updateSpinCount()
+function SpinsMenu._purchaseSpins(itemId)
+	if not BuyCurrencyItem then
+		Toast.error("Server not ready")
+		return
+	end
 
-	-- Use currency toast (includes coin sound)
-	Toast.currency("+" .. amount .. " spins! (Free for testing)", 2)
+	-- Call server to purchase spins with in-game currency
+	local success, message = BuyCurrencyItem:InvokeServer(itemId)
+
+	if success then
+		Toast.success(message or "Purchase successful!")
+		-- Spin count will be updated via RewardDataChanged event
+	else
+		Toast.error(message or "Purchase failed")
+	end
+end
+
+-- Load reward data from server
+local function loadRewardData()
+	if not GetRewardData then return end
+
+	local rewards = GetRewardData:InvokeServer()
+	if rewards then
+		state.spins = rewards.spins or 0
+		state.lastFreeSpin = rewards.lastFreeSpin or 0
+		SpinsMenu.updateSpinCount()
+	end
 end
 
 -- ============================================================================
@@ -342,12 +388,16 @@ end
 local function initializePrizeSlots()
 	if not state.wheelMain then return end
 
+	-- Get prizes from config
+	local prizes = RewardsConfig.spins.prizes
+
 	-- Update prize slot labels with names and chances
 	-- The wheel has frames like Purple, Cyan, Orange with HeaderTxT and ValueTxT inside
+	for i, prize in ipairs(prizes) do
+		local colorName = CONFIG.PRIZE_COLORS[i] or "Purple"
 
-	for _, prize in ipairs(CONFIG.PRIZES) do
-		-- Find all frames of this color and update based on position
-		local colorFrame = state.wheelMain:FindFirstChild(prize.color, true)
+		-- Find the color frame on the wheel
+		local colorFrame = state.wheelMain:FindFirstChild(colorName, true)
 		if colorFrame then
 			local header = colorFrame:FindFirstChild("HeaderTxT", true)
 			local value = colorFrame:FindFirstChild("ValueTxT", true)
@@ -356,7 +406,7 @@ local function initializePrizeSlots()
 				header.Text = prize.name
 			end
 			if value then
-				value.Text = string.format("%.1f%%", prize.chance)
+				value.Text = string.format("%.0f%%", prize.chance)
 			end
 		end
 	end
@@ -401,10 +451,21 @@ local function applyFrameworkStyling()
 	if spinButton then
 		addButtonHover(spinButton, nil, Colors.Success)
 
-		-- Add ripple effect on click
+		-- Add ripple effect on click (uses paid spin)
 		connections.spinClick = spinButton.MouseButton1Click:Connect(function()
 			UIFramework.playRippleEffect(spinButton, Colors.Success, 0.35)
-			doSpin()
+			doSpin(false) -- Use paid spin
+		end)
+	end
+
+	-- Wire free spin button if exists
+	local freeSpinButton = state.frame:FindFirstChild("FreeSpinButton", true)
+	if freeSpinButton then
+		addButtonHover(freeSpinButton, nil, Color3.fromRGB(100, 200, 255))
+
+		connections.freeSpinClick = freeSpinButton.MouseButton1Click:Connect(function()
+			UIFramework.playRippleEffect(freeSpinButton, Color3.fromRGB(100, 200, 255), 0.35)
+			doSpin(true) -- Use free spin
 		end)
 	end
 
@@ -436,27 +497,27 @@ local function applyFrameworkStyling()
 		return a.Position.X.Scale < b.Position.X.Scale
 	end)
 
-	-- x3 button (left)
+	-- x1 button (left) - uses coins
 	if rbxButtons[1] then
 		addButtonHover(rbxButtons[1], nil, Colors.Warning)
-		connections.buy3 = rbxButtons[1].MouseButton1Click:Connect(function()
+		connections.buy1 = rbxButtons[1].MouseButton1Click:Connect(function()
 			if UIFramework.SoundManager then
 				UIFramework.SoundManager.playButtonClick()
 			end
 			UIFramework.playRippleEffect(rbxButtons[1], Colors.Warning, 0.3)
-			SpinsMenu._purchaseSpins(3)
+			SpinsMenu._purchaseSpins("spin_1") -- Buy 1 spin with coins
 		end)
 	end
 
-	-- x10 button (right)
+	-- x5 button (right) - uses coins
 	if rbxButtons[2] then
 		addButtonHover(rbxButtons[2], nil, Colors.Warning)
-		connections.buy10 = rbxButtons[2].MouseButton1Click:Connect(function()
+		connections.buy5 = rbxButtons[2].MouseButton1Click:Connect(function()
 			if UIFramework.SoundManager then
 				UIFramework.SoundManager.playButtonClick()
 			end
 			UIFramework.playRippleEffect(rbxButtons[2], Colors.Warning, 0.3)
-			SpinsMenu._purchaseSpins(10)
+			SpinsMenu._purchaseSpins("spin_5") -- Buy 5 spins with coins
 		end)
 	end
 end
@@ -479,6 +540,15 @@ end
 function SpinsMenu.create(uiState)
 	UIState = uiState
 	local ui = UIState.ui
+
+	-- Setup remotes
+	Remotes = ReplicatedStorage:WaitForChild("Remotes", 5)
+	if Remotes then
+		GetRewardData = Remotes:FindFirstChild("GetRewardData")
+		SpinWheelRemote = Remotes:FindFirstChild("SpinWheel")
+		BuyCurrencyItem = Remotes:FindFirstChild("BuyCurrencyItem")
+		RewardDataChanged = Remotes:FindFirstChild("RewardDataChanged")
+	end
 
 	-- Check if scene UI exists
 	if not SceneUI.exists(CONFIG.SCENE_NAME) then
@@ -571,7 +641,21 @@ function SpinsMenu.create(uiState)
 	SpinsMenu.toggle = api.toggle
 	SpinsMenu.isOpen = api.isOpen
 
-	-- Initial spin count
+	-- Listen for server updates
+	if RewardDataChanged then
+		connections.rewardChanged = RewardDataChanged.OnClientEvent:Connect(function(rewards)
+			if rewards then
+				state.spins = rewards.spins or state.spins
+				state.lastFreeSpin = rewards.lastFreeSpin or state.lastFreeSpin
+				SpinsMenu.updateSpinCount()
+			end
+		end)
+	end
+
+	-- Load initial data from server
+	task.spawn(loadRewardData)
+
+	-- Initial spin count display
 	SpinsMenu.updateSpinCount()
 
 	print("[SpinsMenu] Initialized with scene UI and framework integration")

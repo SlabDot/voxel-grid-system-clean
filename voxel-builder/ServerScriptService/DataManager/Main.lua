@@ -19,6 +19,8 @@ local DataManagerFolder = script.Parent
 local DataStoreCore = require(DataManagerFolder.DataStoreCore)
 local PlayerStatsManager = require(DataManagerFolder.PlayerStatsManager)
 local PlotSaveManager = require(DataManagerFolder.PlotSaveManager)
+local RewardsHandler = require(DataManagerFolder.RewardsHandler)
+local InventoryHandler = require(DataManagerFolder.InventoryHandler)
 
 -- Load DataStoreMonitor
 local DataStoreMonitor = nil
@@ -63,6 +65,8 @@ local DataManager = {}
 DataManager.Core = DataStoreCore
 DataManager.PlayerStats = PlayerStatsManager
 DataManager.PlotSave = PlotSaveManager
+DataManager.Rewards = RewardsHandler
+DataManager.Inventory = InventoryHandler
 
 -- ============================================================================
 -- INITIALIZATION
@@ -142,6 +146,31 @@ function DataManager.init()
 	if LeaderboardManager then
 		require(LeaderboardManager)
 		print("[DataManager] LeaderboardManager loaded!")
+	end
+
+	-- Initialize RewardsHandler
+	RewardsHandler.init()
+
+	-- Initialize InventoryHandler
+	InventoryHandler.init()
+
+	-- Initialize PurchaseHandler
+	local PurchaseHandler = ServerScriptService:FindFirstChild("PurchaseHandler")
+	if PurchaseHandler then
+		require(PurchaseHandler).init()
+		print("[DataManager] PurchaseHandler initialized!")
+	end
+
+	-- Set up PromptRobuxPurchase remote handler
+	local PromptRobuxPurchase = Remotes:FindFirstChild("PromptRobuxPurchase")
+	if PromptRobuxPurchase then
+		PromptRobuxPurchase.OnServerInvoke = function(player, productId)
+			local purchaseHandler = ServerScriptService:FindFirstChild("PurchaseHandler")
+			if purchaseHandler then
+				return require(purchaseHandler).promptPurchase(player, productId)
+			end
+			return false, "Purchase handler not ready"
+		end
 	end
 
 	print("[DataManager] Initialized!")

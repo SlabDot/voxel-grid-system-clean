@@ -206,7 +206,7 @@ function PlotSaveManager.purchaseSlot3(player)
 
 	local success, data = DataStoreCore.loadPlayerData(player)
 	if not success or not data then
-		data = { version = 4, slots = {}, activeSlot = 1, plotPermissions = {} }
+		data = PlotSaveManager.migrateData(nil)
 	end
 
 	data.hasSlot3 = true
@@ -227,49 +227,128 @@ end
 -- ============================================================================
 
 function PlotSaveManager.migrateData(data)
+	-- Default inventory structure for new players
+	local defaultInventory = {
+		owned = {},      -- { [itemId] = count }
+		toolbar = {},    -- { [slotIndex] = itemId } for slots 4-9
+		character = {},  -- { hat = itemId, accessory = itemId }
+	}
+
 	if not data then
 		return {
-			version = 4,
+			version = 6,
 			slots = {},
 			activeSlot = 1,
 			stats = { coins = 0, diamonds = 0, likes = 0, wins = 0 },
 			plotPermissions = {},
+			rewards = {
+				dailyStreak = 0,
+				lastDailyClaim = 0,
+				totalPlaytime = 0,
+				claimedPlaytimeRewards = {},
+				spins = 3, -- Starting spins for new players
+				lastFreeSpin = 0,
+			},
+			inventory = defaultInventory,
 		}
 	end
 
-	-- Already v4
-	if data.version == 4 then
+	-- Already v6
+	if data.version == 6 then
 		return data
 	end
 
-	-- Migrate v3 to v4 (add plotPermissions)
-	if data.version == 3 then
-		data.version = 4
-		if not data.plotPermissions then
-			data.plotPermissions = {}
+	-- Migrate v5 to v6 (add inventory)
+	if data.version == 5 then
+		data.version = 6
+		if not data.inventory then
+			data.inventory = defaultInventory
 		end
 		return data
 	end
 
-	-- Migrate v2 to v4 (add stats and plotPermissions)
+	-- Migrate v4 to v6 (add rewards tracking + inventory)
+	if data.version == 4 then
+		data.version = 6
+		if not data.rewards then
+			data.rewards = {
+				dailyStreak = 0,
+				lastDailyClaim = 0,
+				totalPlaytime = 0,
+				claimedPlaytimeRewards = {},
+				spins = 3,
+				lastFreeSpin = 0,
+			}
+		end
+		if not data.inventory then
+			data.inventory = defaultInventory
+		end
+		return data
+	end
+
+	-- Migrate v3 to v6 (add plotPermissions + rewards + inventory)
+	if data.version == 3 then
+		data.version = 6
+		if not data.plotPermissions then
+			data.plotPermissions = {}
+		end
+		if not data.rewards then
+			data.rewards = {
+				dailyStreak = 0,
+				lastDailyClaim = 0,
+				totalPlaytime = 0,
+				claimedPlaytimeRewards = {},
+				spins = 3,
+				lastFreeSpin = 0,
+			}
+		end
+		if not data.inventory then
+			data.inventory = defaultInventory
+		end
+		return data
+	end
+
+	-- Migrate v2 to v6 (add stats, plotPermissions, rewards, inventory)
 	if data.version == 2 then
-		data.version = 4
+		data.version = 6
 		if not data.stats then
 			data.stats = { coins = 0, diamonds = 0, likes = 0, wins = 0 }
 		end
 		if not data.plotPermissions then
 			data.plotPermissions = {}
 		end
+		if not data.rewards then
+			data.rewards = {
+				dailyStreak = 0,
+				lastDailyClaim = 0,
+				totalPlaytime = 0,
+				claimedPlaytimeRewards = {},
+				spins = 3,
+				lastFreeSpin = 0,
+			}
+		end
+		if not data.inventory then
+			data.inventory = defaultInventory
+		end
 		return data
 	end
 
-	-- Migrate v1 to v4
+	-- Migrate v1 to v6
 	local migrated = {
-		version = 4,
+		version = 6,
 		slots = {},
 		activeSlot = 1,
 		stats = { coins = 0, diamonds = 0, likes = 0, wins = 0 },
 		plotPermissions = {},
+		rewards = {
+			dailyStreak = 0,
+			lastDailyClaim = 0,
+			totalPlaytime = 0,
+			claimedPlaytimeRewards = {},
+			spins = 3,
+			lastFreeSpin = 0,
+		},
+		inventory = defaultInventory,
 	}
 
 	if data.objects then
@@ -365,7 +444,7 @@ function PlotSaveManager.setActiveSlot(player, slotIndex)
 
 	local success, data = DataStoreCore.loadPlayerData(player)
 	if not success or not data then
-		data = { version = 4, slots = {}, activeSlot = 1, plotPermissions = {} }
+		data = PlotSaveManager.migrateData(nil)
 	end
 
 	data = PlotSaveManager.migrateData(data)
@@ -420,7 +499,7 @@ function PlotSaveManager.saveToSlot(player, slotIndex, name)
 
 	local success, data = DataStoreCore.loadPlayerData(player)
 	if not success or not data then
-		data = { version = 4, slots = {}, plotPermissions = {} }
+		data = PlotSaveManager.migrateData(nil)
 	end
 
 	data = PlotSaveManager.migrateData(data)
@@ -615,7 +694,7 @@ function PlotSaveManager.saveCurrentBuild(player)
 
 	local success, data = DataStoreCore.loadPlayerData(player)
 	if not success or not data then
-		data = { version = 4, slots = {}, plotPermissions = {} }
+		data = PlotSaveManager.migrateData(nil)
 	end
 
 	data = PlotSaveManager.migrateData(data)
@@ -673,7 +752,7 @@ function PlotSaveManager.setPlotPermission(player, targetUserId, permType, value
 
 	local success, data = DataStoreCore.loadPlayerData(player)
 	if not success or not data then
-		data = { version = 4, slots = {}, plotPermissions = {} }
+		data = PlotSaveManager.migrateData(nil)
 	end
 
 	data = PlotSaveManager.migrateData(data)

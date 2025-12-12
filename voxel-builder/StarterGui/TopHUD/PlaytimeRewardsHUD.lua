@@ -17,6 +17,15 @@ local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
 local MenuManager = UIFramework.MenuManager
 local Toast = UIFramework.Toast
 
+-- Load rewards config
+local RewardsConfig = require(ReplicatedStorage:WaitForChild("BuildingConfig"):WaitForChild("RewardsConfig"))
+
+-- Remotes (set during create)
+local Remotes = nil
+local GetRewardData = nil
+local ClaimPlaytimeReward = nil
+local RewardDataChanged = nil
+
 local PlaytimeRewardsHUD = {}
 
 -- UIState passed during create()
@@ -55,13 +64,6 @@ local CONFIG = {
 	SLOT_BG_UNLOCKED = Color3.fromRGB(50, 80, 100),
 	SLOT_BG_CLAIMED = Color3.fromRGB(40, 45, 50),
 	CLAIM_BTN = Color3.fromRGB(80, 180, 80),
-
-	-- Reward thresholds (in seconds)
-	REWARD_TIMES = {
-		5 * 60, 10 * 60, 15 * 60, 20 * 60,
-		30 * 60, 45 * 60, 60 * 60, 90 * 60,
-		120 * 60, 180 * 60, 240 * 60, 300 * 60,
-	},
 }
 
 -- ============================================================================
@@ -190,6 +192,10 @@ local function wireUpInteractions()
 				local lockedOverlay = slot:FindFirstChild("LockedOverlay")
 				local rewardName = slot:FindFirstChild("RewardName")
 
+				-- Get reward data from config
+				local rewardConfig = RewardsConfig.getPlaytimeReward(i)
+				local requiredSeconds = rewardConfig and (rewardConfig.minutes * 60) or (i * 5 * 60)
+
 				state.rewardSlots[i] = {
 					frame = slot,
 					claimBtn = claimBtn,
@@ -198,7 +204,8 @@ local function wireUpInteractions()
 					timerLabel = timerLabel,
 					lockedOverlay = lockedOverlay,
 					rewardName = rewardName,
-					requiredTime = CONFIG.REWARD_TIMES[i] or (i * 5 * 60),
+					requiredTime = requiredSeconds,
+					rewardConfig = rewardConfig,
 				}
 
 				-- Claim button click
@@ -227,7 +234,7 @@ function PlaytimeRewardsHUD.claimReward(index)
 	local slot = state.rewardSlots[index]
 	if not slot then return end
 
-	if state.claimedRewards[index] then
+	if state.claimedRewards[tostring(index)] then
 		Toast.info("Already claimed!")
 		return
 	end
@@ -238,11 +245,34 @@ function PlaytimeRewardsHUD.claimReward(index)
 		return
 	end
 
-	-- TODO: Call server to claim reward
-	state.claimedRewards[index] = true
+	if not ClaimPlaytimeReward then
+		Toast.error("Server not ready")
+		return
+	end
 
-	PlaytimeRewardsHUD.updateSlots()
-	Toast.success("Claimed playtime reward!")
+	-- Call server to claim reward
+	local success, message, rewards, rewardData = ClaimPlaytimeReward:InvokeServer(index)
+
+	if success then
+		-- Update local state
+		state.claimedRewards[tostring(index)] = true
+		if rewards and rewards.totalPlaytime then
+			state.playtime = rewards.totalPlaytime
+		end
+
+		PlaytimeRewardsHUD.updateSlots()
+
+		-- Show reward info
+		local coinText = rewardData.coins > 0 and (rewardData.coins .. " coins") or ""
+		local diamondText = rewardData.diamonds > 0 and (rewardData.diamonds .. " diamonds") or ""
+		local rewardText = coinText
+		if diamondText ~= "" then
+			rewardText = rewardText ~= "" and (rewardText .. " + " .. diamondText) or diamondText
+		end
+		Toast.success("Claimed: " .. rewardText)
+	else
+		Toast.info(message or "Claim failed")
+	end
 end
 
 -- ============================================================================
@@ -254,7 +284,7 @@ function PlaytimeRewardsHUD.updateSlots()
 	for i, slot in ipairs(state.rewardSlots) do
 		if not slot.frame then continue end
 
-		local isClaimed = state.claimedRewards[i]
+		local isClaimed = state.claimedRewards[tostring(i)]
 		local isUnlocked = state.playtime >= slot.requiredTime
 
 		-- Show/hide elements
@@ -279,6 +309,15 @@ function PlaytimeRewardsHUD.updateSlots()
 
 		if isUnlocked and not isClaimed then
 			hasUnclaimedReward = true
+		end
+
+		-- Update reward label from config
+		if slot.rewardName and slot.rewardConfig then
+			local text = slot.rewardConfig.coins .. " coins"
+			if slot.rewardConfig.diamonds and slot.rewardConfig.diamonds > 0 then
+				text = text .. "\n" .. slot.rewardConfig.diamonds .. " gems"
+			end
+			slot.rewardName.Text = text
 		end
 	end
 
@@ -314,6 +353,22 @@ function PlaytimeRewardsHUD.updateTimer()
 end
 
 -- ============================================================================
+-- LOAD REWARD DATA FROM SERVER
+-- ============================================================================
+local function loadRewardData()
+	if not GetRewardData then return end
+
+	local rewards = GetRewardData:InvokeServer()
+	if rewards then
+		state.playtime = rewards.totalPlaytime or 0
+		state.claimedRewards = rewards.claimedPlaytimeRewards or {}
+
+		PlaytimeRewardsHUD.updateTimer()
+		PlaytimeRewardsHUD.updateSlots()
+	end
+end
+
+-- ============================================================================
 -- CREATE
 -- ============================================================================
 function PlaytimeRewardsHUD.create(uiState)
@@ -326,6 +381,14 @@ function PlaytimeRewardsHUD.create(uiState)
 
 	UIState = uiState
 	local ui = UIState.ui
+
+	-- Setup remotes
+	Remotes = ReplicatedStorage:WaitForChild("Remotes", 5)
+	if Remotes then
+		GetRewardData = Remotes:FindFirstChild("GetRewardData")
+		ClaimPlaytimeReward = Remotes:FindFirstChild("ClaimPlaytimeReward")
+		RewardDataChanged = Remotes:FindFirstChild("RewardDataChanged")
+	end
 
 	-- Setup from SceneUI
 	state.hudButton, state.menuFrame = setupSceneUI(ui.screenGui)
@@ -358,7 +421,7 @@ function PlaytimeRewardsHUD.create(uiState)
 			if state.focusMode then
 				state.focusMode.show()
 			end
-			PlaytimeRewardsHUD.updateSlots()
+			loadRewardData() -- Refresh data when opening
 		end,
 		onClose = function()
 			if state.focusMode then
@@ -374,16 +437,32 @@ function PlaytimeRewardsHUD.create(uiState)
 	PlaytimeRewardsHUD.toggle = api.toggle
 	PlaytimeRewardsHUD.isOpen = api.isOpen
 
-	-- Start playtime tracking
+	-- Listen for server updates
+	if RewardDataChanged then
+		RewardDataChanged.OnClientEvent:Connect(function(rewards)
+			if rewards then
+				state.playtime = rewards.totalPlaytime or state.playtime
+				state.claimedRewards = rewards.claimedPlaytimeRewards or state.claimedRewards
+				PlaytimeRewardsHUD.updateTimer()
+				PlaytimeRewardsHUD.updateSlots()
+			end
+		end)
+	end
+
+	-- Initialize
 	state.playtime = 0
 	state.claimedRewards = {}
 
+	-- Client-side timer for visual updates (server tracks actual time)
 	state.timerConnection = RunService.Heartbeat:Connect(function(dt)
 		state.playtime = state.playtime + dt
 		if math.floor(state.playtime) ~= math.floor(state.playtime - dt) then
 			PlaytimeRewardsHUD.updateTimer()
 		end
 	end)
+
+	-- Load initial data from server
+	task.spawn(loadRewardData)
 
 	PlaytimeRewardsHUD.updateTimer()
 

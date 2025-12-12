@@ -16,6 +16,15 @@ local UIFramework = require(ReplicatedStorage.UIFramework.UIFramework)
 local MenuManager = UIFramework.MenuManager
 local Toast = UIFramework.Toast
 
+-- Load rewards config
+local RewardsConfig = require(ReplicatedStorage:WaitForChild("BuildingConfig"):WaitForChild("RewardsConfig"))
+
+-- Remotes (set during create)
+local Remotes = nil
+local GetRewardData = nil
+local ClaimDailyReward = nil
+local RewardDataChanged = nil
+
 local DailyRewardsHUD = {}
 
 -- UIState passed during create()
@@ -31,8 +40,8 @@ local state = {
 	menuFrame = nil,
 	focusMode = nil,
 	daySlots = {},
-	currentDay = 1,
-	claimedDays = {},
+	currentDay = 1,       -- Current streak day (1-7)
+	canClaimToday = true, -- Whether today's reward is available
 }
 
 -- ============================================================================
@@ -189,8 +198,8 @@ end
 -- CLAIM DAY
 -- ============================================================================
 function DailyRewardsHUD.claimDay(dayNum)
-	if state.claimedDays[dayNum] then
-		Toast.info("Already claimed!")
+	if not state.canClaimToday then
+		Toast.info("Already claimed today!")
 		return
 	end
 
@@ -199,28 +208,46 @@ function DailyRewardsHUD.claimDay(dayNum)
 		return
 	end
 
-	-- TODO: Call server to claim reward
-	state.claimedDays[dayNum] = true
-	state.currentDay = math.min(dayNum + 1, 7)
+	if not ClaimDailyReward then
+		Toast.error("Server not ready")
+		return
+	end
 
-	DailyRewardsHUD.updateSlots()
-	Toast.success("Claimed Day " .. dayNum .. " reward!")
+	-- Call server to claim reward
+	local success, message, rewards, rewardData = ClaimDailyReward:InvokeServer()
 
-	-- Update notification dot
-	if state.currentDay > 7 or state.claimedDays[state.currentDay] then
+	if success then
+		-- Update local state from server response
+		state.currentDay = rewards.dailyStreak or 1
+		state.canClaimToday = false
+
+		DailyRewardsHUD.updateSlots()
+
+		-- Show reward info
+		local coinText = rewardData.coins > 0 and (rewardData.coins .. " coins") or ""
+		local diamondText = rewardData.diamonds > 0 and (rewardData.diamonds .. " diamonds") or ""
+		local rewardText = coinText
+		if diamondText ~= "" then
+			rewardText = rewardText ~= "" and (rewardText .. " + " .. diamondText) or diamondText
+		end
+		Toast.success("Day " .. state.currentDay .. ": " .. rewardText)
+
+		-- Update notification dot
 		local notifDot = state.hudButton:FindFirstChild("NotifDot")
 		if notifDot then
 			notifDot.Visible = false
 		end
-	end
 
-	-- Update day badge on button
-	local dayBadge = state.hudButton:FindFirstChild("DayBadge")
-	if dayBadge then
-		local dayText = dayBadge:FindFirstChild("DayText")
-		if dayText then
-			dayText.Text = tostring(state.currentDay)
+		-- Update day badge on button
+		local dayBadge = state.hudButton:FindFirstChild("DayBadge")
+		if dayBadge then
+			local dayText = dayBadge:FindFirstChild("DayText")
+			if dayText then
+				dayText.Text = tostring(state.currentDay)
+			end
 		end
+	else
+		Toast.info(message or "Claim failed")
 	end
 end
 
@@ -231,15 +258,17 @@ function DailyRewardsHUD.updateSlots()
 	for i, slot in ipairs(state.daySlots) do
 		if not slot.frame then continue end
 
-		local isClaimed = state.claimedDays[i]
+		-- Days before currentDay are claimed, currentDay may or may not be claimable
+		local isClaimed = (i < state.currentDay) or (i == state.currentDay and not state.canClaimToday)
 		local isCurrentDay = (i == state.currentDay)
+		local canClaim = isCurrentDay and state.canClaimToday
 
 		-- Show/hide checkmark and claim button
 		if slot.checkmark then
 			slot.checkmark.Visible = isClaimed
 		end
 		if slot.claimBtn then
-			slot.claimBtn.Visible = not isClaimed
+			slot.claimBtn.Visible = canClaim
 		end
 
 		-- Update colors
@@ -253,17 +282,77 @@ function DailyRewardsHUD.updateSlots()
 
 		-- Highlight current day with glow
 		if slot.selectionGlow then
-			slot.selectionGlow.Transparency = (isCurrentDay and not isClaimed) and 0 or 1
+			slot.selectionGlow.Transparency = canClaim and 0 or 1
 		end
 
 		-- Highlight current day claim button
 		if slot.claimBtn then
-			if isCurrentDay and not isClaimed then
+			if canClaim then
 				slot.claimBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
 			else
 				slot.claimBtn.BackgroundColor3 = CONFIG.CLAIM_BTN
 			end
 		end
+
+		-- Update reward labels from config
+		local rewardLabel = slot.frame:FindFirstChild("RewardLabel")
+		if rewardLabel then
+			local rewardData = RewardsConfig.getDailyReward(i)
+			if rewardData then
+				local text = rewardData.coins .. " coins"
+				if rewardData.diamonds and rewardData.diamonds > 0 then
+					text = text .. "\n" .. rewardData.diamonds .. " gems"
+				end
+				rewardLabel.Text = text
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- LOAD REWARD DATA FROM SERVER
+-- ============================================================================
+local function loadRewardData()
+	if not GetRewardData then return end
+
+	local rewards = GetRewardData:InvokeServer()
+	if rewards then
+		-- Determine current streak and if today is claimed
+		local lastClaim = rewards.lastDailyClaim or 0
+		local now = os.time()
+
+		-- Check if claimed today (same UTC day)
+		local function isSameUTCDay(t1, t2)
+			local d1 = os.date("!*t", t1)
+			local d2 = os.date("!*t", t2)
+			return d1.year == d2.year and d1.yday == d2.yday
+		end
+
+		-- Next claimable day after current streak
+		state.currentDay = math.min((rewards.dailyStreak or 0) + 1, 7)
+		state.canClaimToday = lastClaim == 0 or not isSameUTCDay(lastClaim, now)
+
+		-- If already claimed today, show current streak instead of next
+		if not state.canClaimToday and rewards.dailyStreak > 0 then
+			state.currentDay = rewards.dailyStreak
+		end
+
+		-- Update notification dot
+		local notifDot = state.hudButton and state.hudButton:FindFirstChild("NotifDot")
+		if notifDot then
+			notifDot.Visible = state.canClaimToday
+		end
+
+		-- Update day badge
+		local dayBadge = state.hudButton and state.hudButton:FindFirstChild("DayBadge")
+		if dayBadge then
+			local dayText = dayBadge:FindFirstChild("DayText")
+			if dayText then
+				dayText.Text = tostring(state.currentDay)
+			end
+		end
+
+		DailyRewardsHUD.updateSlots()
 	end
 end
 
@@ -280,6 +369,14 @@ function DailyRewardsHUD.create(uiState)
 
 	UIState = uiState
 	local ui = UIState.ui
+
+	-- Setup remotes
+	Remotes = ReplicatedStorage:WaitForChild("Remotes", 5)
+	if Remotes then
+		GetRewardData = Remotes:FindFirstChild("GetRewardData")
+		ClaimDailyReward = Remotes:FindFirstChild("ClaimDailyReward")
+		RewardDataChanged = Remotes:FindFirstChild("RewardDataChanged")
+	end
 
 	-- Setup from SceneUI (clone from DoneScreens)
 	state.hudButton, state.menuFrame = setupSceneUI(ui.screenGui)
@@ -312,7 +409,7 @@ function DailyRewardsHUD.create(uiState)
 			if state.focusMode then
 				state.focusMode.show()
 			end
-			DailyRewardsHUD.updateSlots()
+			loadRewardData() -- Refresh data when opening
 		end,
 		onClose = function()
 			if state.focusMode then
@@ -328,9 +425,24 @@ function DailyRewardsHUD.create(uiState)
 	DailyRewardsHUD.toggle = api.toggle
 	DailyRewardsHUD.isOpen = api.isOpen
 
-	-- Initialize
+	-- Listen for server updates
+	if RewardDataChanged then
+		RewardDataChanged.OnClientEvent:Connect(function(rewards)
+			if rewards then
+				state.currentDay = math.min((rewards.dailyStreak or 0) + 1, 7)
+				state.canClaimToday = false -- Just claimed
+				if rewards.dailyStreak > 0 then
+					state.currentDay = rewards.dailyStreak
+				end
+				DailyRewardsHUD.updateSlots()
+			end
+		end)
+	end
+
+	-- Initialize from server
 	state.currentDay = 1
-	state.claimedDays = {}
+	state.canClaimToday = true
+	task.spawn(loadRewardData)
 
 	print("[DailyRewardsHUD] Created (topbar mode)!")
 
