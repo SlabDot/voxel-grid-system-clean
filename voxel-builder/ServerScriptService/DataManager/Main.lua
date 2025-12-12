@@ -154,23 +154,11 @@ function DataManager.init()
 	-- Initialize InventoryHandler
 	InventoryHandler.init()
 
-	-- Initialize PurchaseHandler
+	-- Initialize PurchaseHandler (handles BuyCurrencyItem and PromptRobuxPurchase remotes)
 	local PurchaseHandler = ServerScriptService:FindFirstChild("PurchaseHandler")
 	if PurchaseHandler then
 		require(PurchaseHandler).init()
 		print("[DataManager] PurchaseHandler initialized!")
-	end
-
-	-- Set up PromptRobuxPurchase remote handler
-	local PromptRobuxPurchase = Remotes:FindFirstChild("PromptRobuxPurchase")
-	if PromptRobuxPurchase then
-		PromptRobuxPurchase.OnServerInvoke = function(player, productId)
-			local purchaseHandler = ServerScriptService:FindFirstChild("PurchaseHandler")
-			if purchaseHandler then
-				return require(purchaseHandler).promptPurchase(player, productId)
-			end
-			return false, "Purchase handler not ready"
-		end
 	end
 
 	print("[DataManager] Initialized!")
