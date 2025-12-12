@@ -192,7 +192,10 @@ function CurrencyDisplay.create(uiState)
 	UIFramework.addCorner(coinsAddBtn, 6)
 
 	coinsAddBtn.MouseButton1Click:Connect(function()
-		Toast.info("Shop coming soon!")
+		-- Open store menu via callback
+		if CurrencyDisplay.onCoinsAddClick then
+			CurrencyDisplay.onCoinsAddClick()
+		end
 	end)
 
 	-- ==================== DIAMONDS ROW ====================
@@ -241,7 +244,10 @@ function CurrencyDisplay.create(uiState)
 	UIFramework.addCorner(diamondsAddBtn, 6)
 
 	diamondsAddBtn.MouseButton1Click:Connect(function()
-		Toast.info("Shop coming soon!")
+		-- Open store menu via callback
+		if CurrencyDisplay.onDiamondsAddClick then
+			CurrencyDisplay.onDiamondsAddClick()
+		end
 	end)
 
 	-- Fetch initial stats

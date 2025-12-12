@@ -40,7 +40,9 @@ local state = {
 	-- Block metadata
 	displayName = "",
 	category = "Basic",
-	price = 10,
+	priceMode = "Coins",  -- "None", "Coins", or "Amount"
+	price = 10,  -- Used for Coins mode
+	amountCost = 1,  -- Used for Amount mode (costs X of this block type from inventory)
 	supportMultipleColors = false,
 	supportMultipleMaterials = false,
 	defaultColorName = "White",  -- Name of the color from Colors array (defaults to White)
@@ -506,7 +508,9 @@ local function saveFootprint()
 	-- Save block metadata attributes to target object
 	targetObject:SetAttribute("DisplayName", objectName)
 	targetObject:SetAttribute("Category", state.category)
-	targetObject:SetAttribute("Price", state.price)
+	targetObject:SetAttribute("PriceMode", state.priceMode)  -- "None", "Coins", or "Amount"
+	targetObject:SetAttribute("Price", state.priceMode == "Coins" and state.price or 0)
+	targetObject:SetAttribute("AmountCost", state.priceMode == "Amount" and state.amountCost or 0)
 	targetObject:SetAttribute("SupportMultipleColors", state.supportMultipleColors)
 	targetObject:SetAttribute("SupportMultipleMaterials", state.supportMultipleMaterials)
 
@@ -581,7 +585,9 @@ local function loadObject(obj)
 	-- Load block metadata (or defaults)
 	state.displayName = obj:GetAttribute("DisplayName") or ""
 	state.category = obj:GetAttribute("Category") or "Basic"
+	state.priceMode = obj:GetAttribute("PriceMode") or "Coins"
 	state.price = obj:GetAttribute("Price") or 10
+	state.amountCost = obj:GetAttribute("AmountCost") or 1
 	state.supportMultipleColors = obj:GetAttribute("SupportMultipleColors") or false
 	state.supportMultipleMaterials = obj:GetAttribute("SupportMultipleMaterials") or false
 
@@ -1273,58 +1279,160 @@ function createUI()
 
 	yPos = yPos + 40
 
-	-- Price input
-	local priceContainer = Instance.new("Frame")
-	priceContainer.Size = UDim2.new(1, -20, 0, 35)
-	priceContainer.Position = UDim2.new(0, 10, 0, yPos)
-	priceContainer.BackgroundTransparency = 1
-	priceContainer.Parent = mainFrame
+	-- Price Mode Selection (Free / Coins / Amount)
+	local priceModeLabel = Instance.new("TextLabel")
+	priceModeLabel.Size = UDim2.new(1, -20, 0, 20)
+	priceModeLabel.Position = UDim2.new(0, 10, 0, yPos)
+	priceModeLabel.BackgroundTransparency = 1
+	priceModeLabel.Text = "Cost Type:"
+	priceModeLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+	priceModeLabel.Font = Enum.Font.Gotham
+	priceModeLabel.TextSize = 12
+	priceModeLabel.TextXAlignment = Enum.TextXAlignment.Left
+	priceModeLabel.Parent = mainFrame
+	yPos = yPos + 25
 
-	local priceLabel = Instance.new("TextLabel")
-	priceLabel.Size = UDim2.new(0, 60, 0, 35)
-	priceLabel.Position = UDim2.new(0, 0, 0, 0)
-	priceLabel.BackgroundTransparency = 1
-	priceLabel.Text = "Price:"
-	priceLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
-	priceLabel.Font = Enum.Font.Gotham
-	priceLabel.TextSize = 12
-	priceLabel.TextXAlignment = Enum.TextXAlignment.Left
-	priceLabel.Parent = priceContainer
+	local priceModeContainer = Instance.new("Frame")
+	priceModeContainer.Size = UDim2.new(1, -20, 0, 30)
+	priceModeContainer.Position = UDim2.new(0, 10, 0, yPos)
+	priceModeContainer.BackgroundTransparency = 1
+	priceModeContainer.Parent = mainFrame
 
-	local priceInput = Instance.new("TextBox")
-	priceInput.Size = UDim2.new(0, 80, 0, 30)
-	priceInput.Position = UDim2.new(0, 60, 0, 2)
-	priceInput.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-	priceInput.BorderSizePixel = 1
-	priceInput.BorderColor3 = Color3.fromRGB(100, 100, 100)
-	priceInput.Text = tostring(state.price)
-	priceInput.TextColor3 = Color3.fromRGB(255, 215, 0)
-	priceInput.Font = Enum.Font.GothamMedium
-	priceInput.TextSize = 14
-	priceInput.ClearTextOnFocus = false
-	priceInput.Parent = priceContainer
+	local priceModes = {"None", "Coins", "Amount"}
+	local priceModeButtons = {}
+	local modeBtnWidth = math.floor((widget.AbsoluteSize.X - 30) / 3)
 
-	local priceCurrency = Instance.new("TextLabel")
-	priceCurrency.Size = UDim2.new(0, 50, 0, 30)
-	priceCurrency.Position = UDim2.new(0, 145, 0, 2)
-	priceCurrency.BackgroundTransparency = 1
-	priceCurrency.Text = "coins"
-	priceCurrency.TextColor3 = Color3.fromRGB(150, 150, 150)
-	priceCurrency.Font = Enum.Font.Gotham
-	priceCurrency.TextSize = 11
-	priceCurrency.TextXAlignment = Enum.TextXAlignment.Left
-	priceCurrency.Parent = priceContainer
+	for i, mode in ipairs(priceModes) do
+		local modeBtn = Instance.new("TextButton")
+		modeBtn.Name = mode
+		modeBtn.Size = UDim2.new(0, modeBtnWidth - 4, 0, 28)
+		modeBtn.Position = UDim2.new(0, (i - 1) * modeBtnWidth, 0, 0)
+		modeBtn.BackgroundColor3 = state.priceMode == mode and Color3.fromRGB(0, 150, 100) or Color3.fromRGB(60, 60, 60)
+		modeBtn.BorderSizePixel = 0
+		modeBtn.Text = mode == "None" and "Free" or mode
+		modeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		modeBtn.Font = Enum.Font.GothamBold
+		modeBtn.TextSize = 11
+		modeBtn.Parent = priceModeContainer
+		priceModeButtons[mode] = modeBtn
 
-	priceInput.FocusLost:Connect(function()
-		local value = tonumber(priceInput.Text)
-		if value and value >= 0 then
-			state.price = math.floor(value)
-		else
-			priceInput.Text = tostring(state.price)
-		end
-	end)
+		modeBtn.MouseButton1Click:Connect(function()
+			state.priceMode = mode
+			-- Recreate UI to show/hide appropriate inputs
+			createUI()
+		end)
+	end
 
-	yPos = yPos + 40
+	yPos = yPos + 35
+
+	-- Show Coins input only if priceMode is "Coins"
+	if state.priceMode == "Coins" then
+		local priceContainer = Instance.new("Frame")
+		priceContainer.Size = UDim2.new(1, -20, 0, 35)
+		priceContainer.Position = UDim2.new(0, 10, 0, yPos)
+		priceContainer.BackgroundTransparency = 1
+		priceContainer.Parent = mainFrame
+
+		local priceLabel = Instance.new("TextLabel")
+		priceLabel.Size = UDim2.new(0, 60, 0, 35)
+		priceLabel.Position = UDim2.new(0, 0, 0, 0)
+		priceLabel.BackgroundTransparency = 1
+		priceLabel.Text = "Price:"
+		priceLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+		priceLabel.Font = Enum.Font.Gotham
+		priceLabel.TextSize = 12
+		priceLabel.TextXAlignment = Enum.TextXAlignment.Left
+		priceLabel.Parent = priceContainer
+
+		local priceInput = Instance.new("TextBox")
+		priceInput.Size = UDim2.new(0, 80, 0, 30)
+		priceInput.Position = UDim2.new(0, 60, 0, 2)
+		priceInput.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+		priceInput.BorderSizePixel = 1
+		priceInput.BorderColor3 = Color3.fromRGB(100, 100, 100)
+		priceInput.Text = tostring(state.price)
+		priceInput.TextColor3 = Color3.fromRGB(255, 215, 0)
+		priceInput.Font = Enum.Font.GothamMedium
+		priceInput.TextSize = 14
+		priceInput.ClearTextOnFocus = false
+		priceInput.Parent = priceContainer
+
+		local priceCurrency = Instance.new("TextLabel")
+		priceCurrency.Size = UDim2.new(0, 50, 0, 30)
+		priceCurrency.Position = UDim2.new(0, 145, 0, 2)
+		priceCurrency.BackgroundTransparency = 1
+		priceCurrency.Text = "coins"
+		priceCurrency.TextColor3 = Color3.fromRGB(150, 150, 150)
+		priceCurrency.Font = Enum.Font.Gotham
+		priceCurrency.TextSize = 11
+		priceCurrency.TextXAlignment = Enum.TextXAlignment.Left
+		priceCurrency.Parent = priceContainer
+
+		priceInput.FocusLost:Connect(function()
+			local value = tonumber(priceInput.Text)
+			if value and value >= 0 then
+				state.price = math.floor(value)
+			else
+				priceInput.Text = tostring(state.price)
+			end
+		end)
+
+		yPos = yPos + 40
+
+	-- Show Amount input only if priceMode is "Amount"
+	elseif state.priceMode == "Amount" then
+		local amountContainer = Instance.new("Frame")
+		amountContainer.Size = UDim2.new(1, -20, 0, 35)
+		amountContainer.Position = UDim2.new(0, 10, 0, yPos)
+		amountContainer.BackgroundTransparency = 1
+		amountContainer.Parent = mainFrame
+
+		local amountLabel = Instance.new("TextLabel")
+		amountLabel.Size = UDim2.new(0, 60, 0, 35)
+		amountLabel.Position = UDim2.new(0, 0, 0, 0)
+		amountLabel.BackgroundTransparency = 1
+		amountLabel.Text = "Costs:"
+		amountLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+		amountLabel.Font = Enum.Font.Gotham
+		amountLabel.TextSize = 12
+		amountLabel.TextXAlignment = Enum.TextXAlignment.Left
+		amountLabel.Parent = amountContainer
+
+		local amountInput = Instance.new("TextBox")
+		amountInput.Size = UDim2.new(0, 50, 0, 30)
+		amountInput.Position = UDim2.new(0, 60, 0, 2)
+		amountInput.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+		amountInput.BorderSizePixel = 1
+		amountInput.BorderColor3 = Color3.fromRGB(100, 100, 100)
+		amountInput.Text = tostring(state.amountCost)
+		amountInput.TextColor3 = Color3.fromRGB(100, 200, 255)
+		amountInput.Font = Enum.Font.GothamMedium
+		amountInput.TextSize = 14
+		amountInput.ClearTextOnFocus = false
+		amountInput.Parent = amountContainer
+
+		local amountSuffix = Instance.new("TextLabel")
+		amountSuffix.Size = UDim2.new(0, 150, 0, 30)
+		amountSuffix.Position = UDim2.new(0, 115, 0, 2)
+		amountSuffix.BackgroundTransparency = 1
+		amountSuffix.Text = "from inventory"
+		amountSuffix.TextColor3 = Color3.fromRGB(150, 150, 150)
+		amountSuffix.Font = Enum.Font.Gotham
+		amountSuffix.TextSize = 11
+		amountSuffix.TextXAlignment = Enum.TextXAlignment.Left
+		amountSuffix.Parent = amountContainer
+
+		amountInput.FocusLost:Connect(function()
+			local value = tonumber(amountInput.Text)
+			if value and value >= 1 then
+				state.amountCost = math.floor(value)
+			else
+				amountInput.Text = tostring(state.amountCost)
+			end
+		end)
+
+		yPos = yPos + 40
+	end
 
 	-- supportMultipleColors checkbox
 	local colorsContainer = Instance.new("Frame")

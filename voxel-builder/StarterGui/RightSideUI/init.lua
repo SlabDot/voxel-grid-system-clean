@@ -109,6 +109,23 @@ function RightSideUI.initialize(UIState)
 		end
 	end
 
+	-- Wire up CurrencyDisplay (+) buttons to open store
+	CurrencyDisplay.onCoinsAddClick = function()
+		if StoreMenu.open then
+			StoreMenu.open()
+		elseif StoreMenu.toggle then
+			StoreMenu.toggle()
+		end
+	end
+
+	CurrencyDisplay.onDiamondsAddClick = function()
+		if StoreMenu.open then
+			StoreMenu.open()
+		elseif StoreMenu.toggle then
+			StoreMenu.toggle()
+		end
+	end
+
 	print("[RightSideUI] Initialized!")
 end
 

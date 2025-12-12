@@ -71,6 +71,17 @@ LoadFromSlot.OnServerInvoke = function(player, slotIndex)
 		return false, "Invalid slot index"
 	end
 
+	-- Save dirty data before switching slots
+	local DataStoreCore = require(script.Parent:WaitForChild("DataManager"):WaitForChild("DataStoreCore"))
+	if DataStoreCore.isDirty(player) then
+		local cachedData = DataStoreCore.getCachedData(player)
+		if cachedData then
+			print("[SaveSlotHandler] Saving dirty data before slot switch for", player.Name)
+			DataStoreCore.savePlayerData(player, cachedData)
+			DataStoreCore.clearDirty(player)
+		end
+	end
+
 	return SaveSlotManager.loadFromSlot(player, slotIndex)
 end
 
@@ -142,11 +153,11 @@ ClearPlot.OnServerInvoke = function(player)
 
 	print("[SaveSlotHandler] Found plot:", plot.id)
 
-	-- Clear using PlacementHandler
+	-- Clear using PlacementHandler (pass player for refunds)
 	if _G.PlacementHandler and _G.PlacementHandler.clearPlotObjects then
-		local count = _G.PlacementHandler.clearPlotObjects(plot.id)
-		print("[SaveSlotHandler] Cleared", count, "objects")
-		return true, count
+		local count, refundAmount = _G.PlacementHandler.clearPlotObjects(plot.id, player)
+		print("[SaveSlotHandler] Cleared", count, "objects, refunded", refundAmount, "coins")
+		return true, count, refundAmount
 	else
 		warn("[SaveSlotHandler] PlacementHandler.clearPlotObjects not found!")
 		return false, "Clear function not available"

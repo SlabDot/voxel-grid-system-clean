@@ -16,18 +16,20 @@
 ]]
 
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- Load modules
-local parentScript = script.Parent
-local BuildState = require(parentScript.BuildState)
-local BuildRegion = require(parentScript.BuildRegion)
-local PlaceMode = require(parentScript.PlaceMode)
-local RemoveMode = require(parentScript.RemoveMode)
-local CopyMode = require(parentScript.CopyMode)
-local ConfigMode = require(parentScript.ConfigMode)
-local PlotClient = require(parentScript.PlotClient)
-local BlockWireframes = require(parentScript.BlockWireframes)
-local PermissionClient = require(parentScript.PermissionClient)
+-- Load modules (organized in subfolders)
+local BuildState = require(script.Core.BuildState)
+local BlockWireframes = require(script.Core.BlockWireframes)
+
+local PlaceMode = require(script.Modes.PlaceMode)
+local RemoveMode = require(script.Modes.RemoveMode)
+local CopyMode = require(script.Modes.CopyMode)
+local ConfigMode = require(script.Modes.ConfigMode)
+
+local BuildRegion = require(script.Plot.BuildRegion)
+local PlotClient = require(script.Plot.PlotClient)
+local PermissionClient = require(script.Plot.PermissionClient)
 
 local GridVisualizer = BuildState.GridVisualizer
 
@@ -42,6 +44,66 @@ PermissionClient.initialize()
 
 -- Initialize build region (single-player)
 BuildRegion.autoDetect()
+
+-- Listen for placement failures from server (for currency errors, etc.)
+local Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+if Remotes then
+	local PlacementFailedEvent = Remotes:FindFirstChild("PlacementFailed")
+	if PlacementFailedEvent then
+		PlacementFailedEvent.OnClientEvent:Connect(function(data)
+			local reason = data and data.reason or "Placement failed"
+
+			-- Use UIFramework Toast if available
+			local UIFramework = ReplicatedStorage:FindFirstChild("UIFramework")
+			local Toast = nil
+			if UIFramework then
+				local success, framework = pcall(require, UIFramework:FindFirstChild("UIFramework"))
+				if success and framework and framework.Toast then
+					Toast = framework.Toast
+				end
+			end
+
+			-- Check for insufficient funds error
+			if reason:match("^NOT_ENOUGH_COINS:") then
+				local parts = reason:split(":")
+				local required = tonumber(parts[2]) or 0
+				local current = tonumber(parts[3]) or 0
+				if Toast then
+					Toast.error("Not enough coins! Need " .. required .. " (have " .. current .. ")", 3)
+				end
+			elseif reason == "AMOUNT_MODE_NOT_IMPLEMENTED" then
+				if Toast then
+					Toast.error("Block inventory system coming soon!", 3)
+				end
+			else
+				-- Generic error
+				if Toast then
+					Toast.error(reason, 3)
+				end
+			end
+		end)
+	end
+
+	-- Listen for object removals to show refund toast
+	local ObjectRemovedEvent = Remotes:FindFirstChild("ObjectRemoved")
+	if ObjectRemovedEvent then
+		local Players = game:GetService("Players")
+		local localPlayer = Players.LocalPlayer
+
+		ObjectRemovedEvent.OnClientEvent:Connect(function(data)
+			-- Only show refund toast to the player who removed the block
+			if data.removedBy == localPlayer.UserId and data.refundAmount and data.refundAmount > 0 then
+				local UIFramework = ReplicatedStorage:FindFirstChild("UIFramework")
+				if UIFramework then
+					local success, framework = pcall(require, UIFramework:FindFirstChild("UIFramework"))
+					if success and framework and framework.Toast then
+						framework.Toast.success("+" .. data.refundAmount .. " coins refunded", 2)
+					end
+				end
+			end
+		end)
+	end
+end
 
 -- Input handling
 UserInputService.InputBegan:Connect(function(input, gameProcessed)

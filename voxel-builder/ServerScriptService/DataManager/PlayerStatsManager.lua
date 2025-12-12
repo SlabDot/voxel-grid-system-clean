@@ -61,14 +61,19 @@ function PlayerStatsManager.ensureStats(data)
 end
 
 --[[
-	Gets a player's stats
+	Gets a player's stats (uses cache for speed)
 	@param player - Player to get stats for
 	@return stats table or nil
 ]]
 function PlayerStatsManager.getStats(player)
-	local success, data = DataStoreCore.loadPlayerData(player)
-	if not success then
-		return PlayerStatsManager.getDefaultStats()
+	-- Try cache first for speed
+	local data = DataStoreCore.getCachedData(player)
+	if not data then
+		local success
+		success, data = DataStoreCore.loadPlayerData(player)
+		if not success then
+			return PlayerStatsManager.getDefaultStats()
+		end
 	end
 
 	data = PlayerStatsManager.ensureStats(data)
@@ -94,57 +99,63 @@ function PlayerStatsManager.setStats(player, stats)
 end
 
 --[[
-	Adds coins to a player
+	Adds coins to a player (cache-only, saved on manual save or leave)
 	@param player - Player to update
 	@param amount - Amount to add (can be negative)
 	@return success, newAmount
 ]]
 function PlayerStatsManager.addCoins(player, amount)
-	local success, data = DataStoreCore.loadPlayerData(player)
-	if not success then
-		data = { version = 4, plotPermissions = {} }
+	-- Try to use cached data first for speed
+	local data = DataStoreCore.getCachedData(player)
+	if not data then
+		local success
+		success, data = DataStoreCore.loadPlayerData(player)
+		if not success then
+			data = { version = 4, plotPermissions = {} }
+		end
 	end
 
 	data = PlayerStatsManager.ensureStats(data)
 	data.stats.coins = math.max(0, (data.stats.coins or 0) + amount)
 
-	local saveSuccess, saveErr = DataStoreCore.savePlayerData(player, data)
-	if saveSuccess then
-		print("[PlayerStatsManager] Added", amount, "coins to", player.Name, "- Total:", data.stats.coins)
+	-- Update cache only (no immediate DataStore save)
+	DataStoreCore.updateCache(player, data)
 
-		-- Update leaderboard
-		if _G.LeaderboardManager then
-			_G.LeaderboardManager.setCoins(player, data.stats.coins)
-		end
+	print("[PlayerStatsManager] Added", amount, "coins to", player.Name, "- Total:", data.stats.coins)
 
-		return true, data.stats.coins
-	else
-		return false, saveErr
+	-- Update leaderboard
+	if _G.LeaderboardManager then
+		_G.LeaderboardManager.setCoins(player, data.stats.coins)
 	end
+
+	return true, data.stats.coins
 end
 
 --[[
-	Adds diamonds to a player
+	Adds diamonds to a player (cache-only, saved on manual save or leave)
 	@param player - Player to update
 	@param amount - Amount to add (can be negative)
 	@return success, newAmount
 ]]
 function PlayerStatsManager.addDiamonds(player, amount)
-	local success, data = DataStoreCore.loadPlayerData(player)
-	if not success then
-		data = { version = 4, plotPermissions = {} }
+	-- Try to use cached data first for speed
+	local data = DataStoreCore.getCachedData(player)
+	if not data then
+		local success
+		success, data = DataStoreCore.loadPlayerData(player)
+		if not success then
+			data = { version = 4, plotPermissions = {} }
+		end
 	end
 
 	data = PlayerStatsManager.ensureStats(data)
 	data.stats.diamonds = math.max(0, (data.stats.diamonds or 0) + amount)
 
-	local saveSuccess, saveErr = DataStoreCore.savePlayerData(player, data)
-	if saveSuccess then
-		print("[PlayerStatsManager] Added", amount, "diamonds to", player.Name, "- Total:", data.stats.diamonds)
-		return true, data.stats.diamonds
-	else
-		return false, saveErr
-	end
+	-- Update cache only (no immediate DataStore save)
+	DataStoreCore.updateCache(player, data)
+
+	print("[PlayerStatsManager] Added", amount, "diamonds to", player.Name, "- Total:", data.stats.diamonds)
+	return true, data.stats.diamonds
 end
 
 --[[

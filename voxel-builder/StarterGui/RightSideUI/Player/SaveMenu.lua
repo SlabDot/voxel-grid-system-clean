@@ -844,9 +844,10 @@ function SaveMenu.saveToSlot(slotIndex)
 	local ui = UIState.ui
 	UIState.state.isSaving = true
 
-	-- Update button to show saving
-	if ui.saveCurrentBtn then
-		ui.saveCurrentBtn.Text = "Saving..."
+	-- Update button text to show saving (find TextLabel inside ImageButton)
+	local saveBtnText = ui.saveCurrentBtn and ui.saveCurrentBtn:FindFirstChildWhichIsA("TextLabel")
+	if saveBtnText then
+		saveBtnText.Text = "Saving..."
 	end
 
 	Toast.loading("Saving to slot " .. slotIndex .. "...", 3)
@@ -856,8 +857,8 @@ function SaveMenu.saveToSlot(slotIndex)
 
 	UIState.state.isSaving = false
 
-	if ui.saveCurrentBtn then
-		ui.saveCurrentBtn.Text = "Save Build"
+	if saveBtnText then
+		saveBtnText.Text = "Save Build"
 	end
 
 	if success then

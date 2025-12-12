@@ -60,6 +60,9 @@ createRemoteEvent("BlockDestroyed")
 -- Server -> All Clients: Object was placed (for syncing)
 createRemoteEvent("ObjectPlaced")
 
+-- Server -> Client: Placement failed (for error feedback)
+createRemoteEvent("PlacementFailed")
+
 -- Server -> All Clients: Object was removed (for syncing)
 createRemoteEvent("ObjectRemoved")
 

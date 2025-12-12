@@ -24,6 +24,60 @@
 	-- DataManager for marking unsaved changes
 	local DataManager = require(script.Parent:WaitForChild("DataManager"):WaitForChild("Main"))
 
+	-- PlayerStatsManager for currency handling
+	local PlayerStatsManager = require(script.Parent:WaitForChild("DataManager"):WaitForChild("PlayerStatsManager"))
+
+	-- Cached Blocks config for prices (loaded once on first use)
+	local CachedBlocks = nil
+	local function getBlocksConfig()
+		if CachedBlocks then return CachedBlocks end
+		local BuildingConfig = ReplicatedStorage:FindFirstChild("BuildingConfig")
+		if BuildingConfig then
+			local BlocksModule = BuildingConfig:FindFirstChild("Blocks")
+			if BlocksModule then
+				local success, result = pcall(require, BlocksModule)
+				if success then
+					CachedBlocks = result
+				end
+			end
+		end
+		return CachedBlocks
+	end
+
+	-- Get block cost info from template attributes (set by footprint plugin)
+	-- Returns: priceMode ("None"/"Coins"/"Amount"), coinCost, amountCost
+	local function getBlockCostInfo(templateName, templateObject)
+		local priceMode = "Coins"  -- Default to coins for backwards compatibility
+		local coinCost = 0
+		local amountCost = 0
+
+		if templateObject then
+			-- Check for new PriceMode attribute
+			local mode = templateObject:GetAttribute("PriceMode")
+			if mode and (mode == "None" or mode == "Coins" or mode == "Amount") then
+				priceMode = mode
+			end
+
+			-- Get costs based on mode
+			if priceMode == "Coins" then
+				coinCost = templateObject:GetAttribute("Price") or 0
+			elseif priceMode == "Amount" then
+				amountCost = templateObject:GetAttribute("AmountCost") or 1
+			end
+		else
+			-- Fallback to Blocks.lua config (old system, assumes Coins mode)
+			local blocks = getBlocksConfig()
+			if blocks then
+				local blockConfig = blocks[templateName]
+				if blockConfig and blockConfig.price then
+					coinCost = blockConfig.price
+				end
+			end
+		end
+
+		return priceMode, coinCost, amountCost
+	end
+
 	-- Cached Colors module and lookup table (loaded once on first use)
 	local CachedColors = nil
 	local ColorLookup = nil  -- { [name] = colorData, [id] = colorData }
@@ -127,6 +181,8 @@
 	local ConfigureBlockEvent = getOrCreateRemoteEvent("ConfigureBlock")
 	local BlockConfiguredEvent = getOrCreateRemoteEvent("BlockConfigured")
 	local PlotClearedEvent = getOrCreateRemoteEvent("PlotCleared")
+	local StatsUpdatedEvent = getOrCreateRemoteEvent("StatsUpdated")
+	local PlacementFailedEvent = getOrCreateRemoteEvent("PlacementFailed")
 
 	local GetAvailablePlotsFunc = getOrCreateRemoteFunction("GetAvailablePlots")
 	local GetPlotObjectsFunc = getOrCreateRemoteFunction("GetPlotObjects")
@@ -276,6 +332,22 @@
 		if not template then
 			return false, nil, "Invalid object template: " .. tostring(templateName)
 		end
+
+		-- Check block cost based on price mode
+		local priceMode, coinCost, amountCost = getBlockCostInfo(templateName, template)
+
+		if priceMode == "Coins" and coinCost > 0 then
+			local playerCoins = PlayerStatsManager.getStat(player, "coins")
+			if playerCoins < coinCost then
+				return false, nil, "NOT_ENOUGH_COINS:" .. coinCost .. ":" .. playerCoins
+			end
+		elseif priceMode == "Amount" and amountCost > 0 then
+			-- Check if player has enough of this block in inventory
+			-- For now, Amount mode requires InventoryHandler integration
+			-- TODO: Implement block inventory system
+			return false, nil, "AMOUNT_MODE_NOT_IMPLEMENTED"
+		end
+		-- priceMode == "None" means free placement
 
 		-- Validate cells were sent
 		if not occupiedCells or #occupiedCells == 0 then
@@ -516,6 +588,26 @@
 		}
 		PlotManager.recordPlacement(plotId, objectData)
 
+		-- Deduct cost for placement based on price mode
+		local priceMode, coinCost, amountCost = getBlockCostInfo(templateName, template)
+
+		if priceMode == "Coins" and coinCost > 0 then
+			local success, newCoins = PlayerStatsManager.addCoins(player, -coinCost)
+			if success then
+				-- Notify client of updated stats
+				local newStats = PlayerStatsManager.getStats(player)
+				StatsUpdatedEvent:FireClient(player, newStats)
+			end
+		elseif priceMode == "Amount" and amountCost > 0 then
+			-- TODO: Deduct from block inventory when implemented
+		end
+		-- priceMode == "None" means no cost
+
+		-- Store price info on the placed object for refunds later
+		newObject:SetAttribute("PriceMode", priceMode)
+		newObject:SetAttribute("CoinCost", coinCost)
+		newObject:SetAttribute("AmountCost", amountCost)
+
 		-- Mark player as having unsaved changes
 		DataManager.markUnsaved(player)
 
@@ -542,6 +634,11 @@
 
 		local plotId = object:GetAttribute("PlotId")
 
+		-- Get refund info from the placed object (stored during placement)
+		local priceMode = object:GetAttribute("PriceMode") or "None"
+		local coinCost = object:GetAttribute("CoinCost") or 0
+		local amountCost = object:GetAttribute("AmountCost") or 0
+
 		-- Remove from PlotManager
 		PlotManager.removeObjectRecord(plotId, objectId)
 
@@ -551,10 +648,22 @@
 		-- Destroy the object
 		object:Destroy()
 
+		-- Refund the player based on price mode
+		if priceMode == "Coins" and coinCost > 0 then
+			local success = PlayerStatsManager.addCoins(player, coinCost)
+			if success then
+				-- Notify client of updated stats
+				local newStats = PlayerStatsManager.getStats(player)
+				StatsUpdatedEvent:FireClient(player, newStats)
+			end
+		elseif priceMode == "Amount" and amountCost > 0 then
+			-- TODO: Refund to block inventory when implemented
+		end
+
 		-- Mark player as having unsaved changes
 		DataManager.markUnsaved(player)
 
-		return true, nil, plotId
+		return true, nil, plotId, coinCost  -- Return coinCost for client feedback
 	end
 
 	-- ==================== EVENT HANDLERS ====================
@@ -644,19 +753,25 @@
 		else
 			-- Notify placer of failure
 			warn("[PlacementHandler] Placement failed for", player.Name, ":", errorMsg)
+			-- Send failure notification to client
+			PlacementFailedEvent:FireClient(player, {
+				reason = errorMsg,
+				templateName = templateName,
+			})
 		end
 	end)
 
 	-- Handle removal requests
 	RemoveObjectEvent.OnServerEvent:Connect(function(player, objectId)
-		local success, errorMsg, plotId = processRemoval(player, objectId)
+		local success, errorMsg, plotId, refundAmount = processRemoval(player, objectId)
 
 		if success then
 			-- Broadcast removal to all clients
 			ObjectRemovedEvent:FireAllClients({
 				objectId = objectId,
 				plotId = plotId,
-				removedBy = player.UserId
+				removedBy = player.UserId,
+				refundAmount = refundAmount or 0,  -- For client-side feedback animation
 			})
 		else
 			warn("[PlacementHandler] Removal failed for", player.Name, ":", errorMsg)
@@ -999,14 +1114,15 @@
 		@param plotId - ID of the plot to clear
 		@return number of objects removed
 	]]
-	local function clearPlotObjects(plotId)
+	local function clearPlotObjects(plotId, player)
 		local count = 0
+		local totalRefund = 0
 
 		-- Get the full plot object to access plot.part directly
 		local plot = PlotManager.getPlot(plotId)
 		if not plot then
 			warn("[PlacementHandler] Plot not found:", plotId)
-			return 0
+			return 0, 0
 		end
 
 		-- Get the plot's PlacedObjects folder
@@ -1014,15 +1130,23 @@
 		if not plotFolder then
 			warn("[PlacementHandler] No PlacedObjects folder found for plot:", plotId)
 			PlotManager.clearPlot(plotId)
-			return 0
+			return 0, 0
 		end
 
 		-- Get all objects in the folder
 		local objects = plotFolder:GetChildren()
 
-		-- Remove them and notify clients
+		-- Remove them and calculate refunds
 		for _, object in ipairs(objects) do
 			local objectId = object:GetAttribute("ObjectId")
+
+			-- Get refund info
+			local priceMode = object:GetAttribute("PriceMode") or "None"
+			local coinCost = object:GetAttribute("CoinCost") or 0
+
+			if priceMode == "Coins" and coinCost > 0 then
+				totalRefund = totalRefund + coinCost
+			end
 
 			-- Notify clients
 			ObjectRemovedEvent:FireAllClients({
@@ -1042,7 +1166,17 @@
 		-- Clear from PlotManager data
 		PlotManager.clearPlot(plotId)
 
-		return count
+		-- Refund the player if provided and there's something to refund
+		if player and totalRefund > 0 then
+			local success = PlayerStatsManager.addCoins(player, totalRefund)
+			if success then
+				-- Notify client of updated stats
+				local newStats = PlayerStatsManager.getStats(player)
+				StatsUpdatedEvent:FireClient(player, newStats)
+			end
+		end
+
+		return count, totalRefund
 	end
 
 	--[[

@@ -52,6 +52,9 @@ end
 -- In-memory cache to reduce DataStore calls
 local dataCache = {} -- {userId = {data = ..., timestamp = ...}}
 
+-- Track dirty (unsaved) data for batched saving
+local dirtyPlayers = {} -- {userId = true}
+
 local DataStoreCore = {}
 
 --[[
@@ -278,12 +281,53 @@ end
 	Updates cached data without saving to DataStore
 	@param player - Player whose cache to update
 	@param data - New data to cache
+	@param markDirty - If true, mark player as needing save (default: true)
 ]]
-function DataStoreCore.updateCache(player, data)
+function DataStoreCore.updateCache(player, data, markDirty)
 	dataCache[player.UserId] = {
 		data = data,
 		timestamp = os.time(),
 	}
+
+	-- Mark as dirty for batch saving (default true)
+	if markDirty ~= false then
+		dirtyPlayers[player.UserId] = true
+	end
+end
+
+--[[
+	Marks a player as having unsaved changes
+	@param player - Player to mark
+]]
+function DataStoreCore.markDirty(player)
+	dirtyPlayers[player.UserId] = true
+end
+
+--[[
+	Checks if player has unsaved changes
+	@param player - Player to check
+	@return boolean
+]]
+function DataStoreCore.isDirty(player)
+	return dirtyPlayers[player.UserId] == true
+end
+
+--[[
+	Clears dirty flag for a player (call after successful save)
+	@param player - Player to clear
+]]
+function DataStoreCore.clearDirty(player)
+	dirtyPlayers[player.UserId] = nil
+end
+
+--[[
+	Gets cached data for a player (without hitting DataStore)
+	@param player - Player to get cache for
+	@return data or nil
+]]
+function DataStoreCore.getCachedData(player)
+	local cached = dataCache[player.UserId]
+	return cached and cached.data or nil
 end
 
 --[[
@@ -301,8 +345,16 @@ end
 local Players = game:GetService("Players")
 
 Players.PlayerRemoving:Connect(function(player)
-	-- Clear cache for leaving player to prevent memory leak
 	local userId = player.UserId
+
+	-- Save dirty data before clearing cache
+	if dirtyPlayers[userId] and dataCache[userId] then
+		print("[DataStoreCore] Saving dirty data for leaving player:", player.Name)
+		DataStoreCore.savePlayerData(player, dataCache[userId].data)
+		dirtyPlayers[userId] = nil
+	end
+
+	-- Clear cache for leaving player to prevent memory leak
 	if dataCache[userId] then
 		dataCache[userId] = nil
 	end
