@@ -573,11 +573,11 @@ function PlotSaveManager.loadFromSlot(player, slotIndex)
 		return false, "No plot found - please claim a plot first"
 	end
 
-	-- Clear current plot (use bulk clear for efficiency - single event to all clients)
+	-- Clear current plot (NO refunds - blocks are being replaced with saved ones, not truly deleted)
 	if _G.PlacementHandler and _G.PlacementHandler.clearPlotObjectsBulk then
 		_G.PlacementHandler.clearPlotObjectsBulk(plot.id)
 	elseif _G.PlacementHandler and _G.PlacementHandler.clearPlotObjects then
-		_G.PlacementHandler.clearPlotObjects(plot.id)
+		_G.PlacementHandler.clearPlotObjects(plot.id)  -- No player = no refund
 	else
 		PlotManager.clearPlot(plot.id)
 	end

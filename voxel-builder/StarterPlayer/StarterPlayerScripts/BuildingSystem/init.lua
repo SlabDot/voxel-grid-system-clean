@@ -84,22 +84,59 @@ if Remotes then
 		end)
 	end
 
-	-- Listen for object removals to show refund toast
-	local ObjectRemovedEvent = Remotes:FindFirstChild("ObjectRemoved")
-	if ObjectRemovedEvent then
-		local Players = game:GetService("Players")
-		local localPlayer = Players.LocalPlayer
+	-- Shared debounce state for batching refund toasts (used by both ObjectRemoved and BulkRefund)
+	local Players = game:GetService("Players")
+	local localPlayer = Players.LocalPlayer
 
-		ObjectRemovedEvent.OnClientEvent:Connect(function(data)
-			-- Only show refund toast to the player who removed the block
-			if data.removedBy == localPlayer.UserId and data.refundAmount and data.refundAmount > 0 then
+	local pendingRefund = 0
+	local refundDebounceThread = nil
+	local REFUND_DEBOUNCE_TIME = 0.8 -- seconds to wait before showing toast
+
+	-- Helper function to show refund toast with debouncing
+	local function queueRefundToast(amount)
+		if amount <= 0 then return end
+
+		-- Accumulate refund amount
+		pendingRefund = pendingRefund + amount
+
+		-- Cancel existing debounce thread if any
+		if refundDebounceThread then
+			task.cancel(refundDebounceThread)
+		end
+
+		-- Start new debounce thread
+		refundDebounceThread = task.delay(REFUND_DEBOUNCE_TIME, function()
+			if pendingRefund > 0 then
 				local UIFramework = ReplicatedStorage:FindFirstChild("UIFramework")
 				if UIFramework then
 					local success, framework = pcall(require, UIFramework:FindFirstChild("UIFramework"))
 					if success and framework and framework.Toast then
-						framework.Toast.success("+" .. data.refundAmount .. " coins refunded", 2)
+						framework.Toast.success("+" .. pendingRefund .. " coins refunded", 2)
 					end
 				end
+				pendingRefund = 0
+			end
+			refundDebounceThread = nil
+		end)
+	end
+
+	-- Listen for object removals to show refund toast (with debouncing)
+	local ObjectRemovedEvent = Remotes:FindFirstChild("ObjectRemoved")
+	if ObjectRemovedEvent then
+		ObjectRemovedEvent.OnClientEvent:Connect(function(data)
+			-- Only track refunds for the player who removed the block
+			if data.removedBy == localPlayer.UserId and data.refundAmount and data.refundAmount > 0 then
+				queueRefundToast(data.refundAmount)
+			end
+		end)
+	end
+
+	-- Listen for bulk refund events (Clear All, Load Slot, etc.)
+	local BulkRefundEvent = Remotes:FindFirstChild("BulkRefund")
+	if BulkRefundEvent then
+		BulkRefundEvent.OnClientEvent:Connect(function(data)
+			if data.refundAmount and data.refundAmount > 0 then
+				queueRefundToast(data.refundAmount)
 			end
 		end)
 	end

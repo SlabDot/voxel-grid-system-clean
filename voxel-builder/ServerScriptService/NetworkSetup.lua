@@ -69,6 +69,9 @@ createRemoteEvent("ObjectRemoved")
 -- Server -> All Clients: All objects on a plot were cleared (bulk clear for slot switching)
 createRemoteEvent("PlotCleared")
 
+-- Server -> Client: Bulk refund notification (for Clear All, Load Slot, etc.)
+createRemoteEvent("BulkRefund")
+
 -- Server -> All Clients: Block was configured (for syncing)
 createRemoteEvent("BlockConfigured")
 

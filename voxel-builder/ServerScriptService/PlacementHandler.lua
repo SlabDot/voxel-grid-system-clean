@@ -1173,6 +1173,15 @@
 				-- Notify client of updated stats
 				local newStats = PlayerStatsManager.getStats(player)
 				StatsUpdatedEvent:FireClient(player, newStats)
+
+				-- Fire bulk refund event for client-side toast (debounced with other refunds)
+				local BulkRefundEvent = Remotes:FindFirstChild("BulkRefund")
+				if BulkRefundEvent then
+					BulkRefundEvent:FireClient(player, {
+						refundAmount = totalRefund,
+						reason = "clear_all"
+					})
+				end
 			end
 		end
 
