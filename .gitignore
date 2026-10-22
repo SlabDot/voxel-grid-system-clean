@@ -1,0 +1,18 @@
+# Roblox place and model files
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.lock
+
+# Tooling
+sourcemap.json
+roblox.toml
+Packages/
+node_modules/
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
